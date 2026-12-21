@@ -140,6 +140,8 @@ def parse_pokemon(raw, growth_of=None):
         "pid": struct.unpack_from("<I", d, 0)[0],
         "species": species,
         "form": d[0x40] >> 3,
+        # byte 0x40 also holds the gender: bit 1 female, bit 2 genderless
+        "gender": None if d[0x40] & 4 else ("F" if d[0x40] & 2 else "M"),
         "nickname": read_string(d[0x48:0x48 + 22]),
         "held_item": struct.unpack_from("<H", d, 0x0A)[0],
         "tid": struct.unpack_from("<H", d, 0x0C)[0],

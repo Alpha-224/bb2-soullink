@@ -62,7 +62,8 @@ def species_name(dex: int | None) -> str:
 def _mon_summary(m: dict) -> dict:
     dex = national_dex(m["species"])
     return {"species": m["species"], "dex": dex, "name": m["nickname"] or species_name(dex),
-            "species_name": species_name(dex), "level": m.get("level")}
+            "species_name": species_name(dex), "level": m.get("level"),
+            "hp": m.get("hp"), "hp_max": m.get("hp_max"), "gender": m.get("gender")}
 
 
 def save_summary(path) -> dict | None:

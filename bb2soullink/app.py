@@ -5,15 +5,18 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QPixmap
+from PySide6.QtCore import QObject, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QMessageBox, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+                               QMessageBox, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
-from . import __version__, config, melon, rando, runs, winshell
-from .ui_kit import (ICON_FILE, Segmented, Task, app_icon, button, logo_pixmap, card, chips_widget,
-                     dark_titlebar, fmt_time, hline, label, repolish, stylesheet)
+from . import config, melon, rando, runs, winshell
+from .ui_kit import (ALIGN_LEFT, ALIGN_RIGHT, EMPTY, EMPTY_EDGE, FAINT_BOTTOM, FAINT_TOP, FEMALE, HP_GREEN, HP_RED,
+                     HP_TRACK, HP_YELLOW, ICON_FILE, INK, INK_SHADOW, LABEL_BLUE, MALE, SHADOW, SLOT_BOTTOM, SLOT_EDGE,
+                     SLOT_TOP, SOFT, WHITE, Backdrop, Badges, Bar, ChoiceRow, HoverTips, MessageBox, OctButton, RunTag,
+                     Tab, Task, Text, ValueRow, app_icon, box, dark_titlebar, draw_glyph, fmt_span, fmt_time, key,
+                     load_fonts, logo_pixmap, panel, pfont, set_placeholder_color, shadow_text, slant_poly, stylesheet)
 
 SPRITE_URL = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/{}.png"
 
@@ -84,57 +87,130 @@ def scaled_sprite(img: QImage, box_w: int, box_h: int, dpr: float) -> QPixmap:
     return pm
 
 
-class MonSlot(QFrame):
-    W, H = 84, 106
+def mon_dex(m: dict):
+    """National Dex number of a party entry (older run records have only the save's species)."""
+    if m.get("dex"):
+        return m["dex"]
+    return runs.national_dex(m["species"]) if m.get("species") else None
+
+
+class PartySlot(QWidget):
+    """A party panel from Black 2's party screen: sprite, name, HP bar, level and HP."""
+    H, SPRITE = 58, 48
 
     def __init__(self, sprites: Sprites):
         super().__init__()
-        self.setObjectName("mon")
         self.sprites = sprites
-        self.setFixedSize(self.W, self.H)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 8, 4, 7)
-        lay.setSpacing(1)
-        self.pic = QLabel()
-        self.pic.setFixedHeight(58)
-        self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.name = label("", "monName")
-        self.name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lv = label("", "monLv")
-        self.lv.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.pic)
-        lay.addWidget(self.name)
-        lay.addWidget(self.lv)
-        self._dex = None
-        self.set_mon(None)
+        self.mon, self._dex, self._pix = None, None, None
+        self.setFixedHeight(self.H)
+        self.setMinimumWidth(200)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_mon(self, mon):
-        self.setProperty("empty", mon is None)
-        repolish(self)
-        if mon is None:
-            self._dex = None
-            self.pic.clear()
-            self.name.setText("")
-            self.lv.setText("")
-            self.setToolTip("")
-            return
-        fm = self.name.fontMetrics()
-        self.name.setText(fm.elidedText(mon["name"], Qt.TextElideMode.ElideRight, self.W - 10))
-        self.lv.setText(f"Lv {mon['level']}" if mon.get("level") else "")
-        self.setToolTip(mon["species_name"] if mon["species_name"] != mon["name"] else "")
-        dex = mon["dex"]
-        if dex is None or dex != self._dex:
-            self._dex = dex
-            self.pic.clear()   # never leave the previous Pokémon's picture up while this one loads
+        self.mon = mon
+        self.setToolTip(mon["species_name"] if mon and mon["species_name"] != mon["name"] else "")
+        dex = mon_dex(mon) if mon else None
+        if dex != self._dex:
+            self._dex, self._pix = dex, None    # never leave the previous Pokémon up while this one loads
             if dex is not None:
-                self.sprites.get(dex, lambda img, d=dex: self._show(img, d))
+                self.sprites.get(dex, lambda img, d=dex: self._got(img, d))
+        self.update()
 
-    def _show(self, img, dex):
+    def _got(self, img, dex):
         try:
             if dex == self._dex:
-                self.pic.setPixmap(scaled_sprite(img, self.W - 16, 56, self.devicePixelRatioF()))
-        except RuntimeError:   # slot was deleted while the sprite downloaded
+                self._pix = scaled_sprite(img, self.SPRITE, self.SPRITE + 2, self.devicePixelRatioF())
+                self.update()
+        except RuntimeError:   # the slot was deleted while the sprite downloaded
             pass
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h, m = self.width(), self.height(), self.mon
+        s = h * 0.25
+        if m is None:
+            p.setPen(QPen(QColor(EMPTY_EDGE), 2))
+            p.setBrush(QColor(EMPTY))
+            p.drawPolygon(slant_poly(w, h))
+            return
+        hp, hp_max = m.get("hp"), m.get("hp_max")
+        fainted = bool(hp_max) and hp == 0
+        g = QLinearGradient(0, 0, 0, h)
+        g.setColorAt(0, QColor(FAINT_TOP if fainted else SLOT_TOP))
+        g.setColorAt(1, QColor(FAINT_BOTTOM if fainted else SLOT_BOTTOM))
+        p.setPen(QPen(QColor(SLOT_EDGE), 2))
+        p.setBrush(g)
+        p.drawPolygon(slant_poly(w, h))
+
+        x0 = int(s * 0.5) + 6
+        if self._pix is not None:
+            dpr = self._pix.devicePixelRatio()
+            pw, ph = self._pix.width() / dpr, self._pix.height() / dpr
+            p.drawPixmap(QPointF(x0 + (self.SPRITE - pw) / 2, (h - ph) / 2), self._pix)
+        tx = x0 + self.SPRITE + 8
+        right = int(w - s - 10)
+
+        # name, then the gender mark
+        p.setFont(pfont(17))
+        fm = p.fontMetrics()
+        name = fm.elidedText(m["name"], Qt.TextElideMode.ElideRight, right - tx - 16)
+        shadow_text(p, QRect(tx, 3, right - tx, 21), ALIGN_LEFT, name, WHITE)
+        if m.get("gender"):
+            female = m["gender"] == "F"
+            draw_glyph(p, "female" if female else "male", tx + fm.horizontalAdvance(name) + 5, 7, 1.6,
+                       FEMALE if female else MALE, SHADOW)
+
+        # the HP tag and bar
+        y = 27
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.fillRect(QRect(tx, y - 1, 19, 9), QColor("#1b2840"))
+        draw_glyph(p, "H", tx + 3, y, 1.25, "#f8e048")
+        draw_glyph(p, "P", tx + 9.5, y, 1.25, "#f8e048")
+        bx = tx + 23
+        bar = QRect(bx, y, max(10, right - bx), 7)
+        p.fillRect(bar, QColor(SHADOW))
+        inner = bar.adjusted(1, 1, -1, -1)
+        p.fillRect(inner, QColor(HP_TRACK))
+        frac = (hp / hp_max) if hp_max else 1.0
+        if frac > 0:
+            col = HP_GREEN if frac > 0.5 else HP_YELLOW if frac > 0.2 else HP_RED
+            p.fillRect(QRect(inner.x(), inner.y(), max(1, round(inner.width() * frac)), inner.height()), QColor(col))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # level and HP numbers
+        p.setFont(pfont(14))
+        line = QRect(tx, 36, right - tx, 19)
+        if m.get("level"):
+            shadow_text(p, line, ALIGN_LEFT, f"Lv.{m['level']}", WHITE)
+        if hp_max:
+            shadow_text(p, line, ALIGN_RIGHT, f"{hp}/{hp_max}", WHITE)
+
+
+class ContinueBox(QFrame):
+    """Player, play time, badges and box: laid out like the game's Continue screen."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("box")
+        g = QGridLayout(self)
+        g.setContentsMargins(14, 6, 14, 6)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(3)
+        self.player, self.time, self.boxed = (Text("", 16, INK, INK_SHADOW) for _ in range(3))
+        self.badges = Badges()
+        for r, c, name, w in ((0, 0, "PLAYER", self.player), (0, 2, "BADGES", self.badges),
+                              (1, 0, "TIME", self.time), (1, 2, "BOX", self.boxed)):
+            g.addWidget(Text(name, 16, LABEL_BLUE, INK_SHADOW), r, c)
+            g.addWidget(w, r, c + 1)
+        g.setColumnStretch(1, 1)
+        g.setColumnStretch(3, 1)
+
+    def show_summary(self, s):
+        self.player.setText((s["trainer"] or "Trainer") if s else "—")
+        self.time.setText(s["playtime"] if s else "—")
+        self.badges.set(s["badges"] if s else 0)
+        self.boxed.setText(f"{s['boxed']} Pokémon" if s else "—")
 
 
 class MainWindow(QMainWindow):
@@ -147,218 +223,191 @@ class MainWindow(QMainWindow):
         self._save_sig = None             # (path, mtime) of the save last summarised
         self._fp_job = None
         self.summary = None
+        self._flash_text, self._hover_text, self._idle = "", "", ("", False)
         self.sprites = Sprites(store.sprite_dir, self)
+        self.tips = HoverTips(self._hovered, self)
 
         self.setWindowTitle("BB2 Soul Link")
         self.setWindowIcon(app_icon())
-        self.resize(1060, 750)
-        self.setMinimumSize(980, 690)
+        self.resize(960, 660)
+        self.setMinimumSize(900, 620)
 
-        root = QWidget()
+        root = Backdrop()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(24, 18, 24, 14)
-        outer.setSpacing(14)
-        outer.addLayout(self._header())
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        bar = Bar("SOUL LINK", logo=logo_pixmap(30, self.devicePixelRatioF()), sub="Boundless Black 2")
+        self.run_tag = RunTag()
+        bar.add(self.run_tag)
+        bar.add(key("OPTIONS", self.open_settings))
+        outer.addWidget(bar)
 
         body = QHBoxLayout()
-        body.setSpacing(14)
-        left = QVBoxLayout()
-        left.setSpacing(14)
-        left.addWidget(self._run_card())
-        left.addWidget(self._history_card(), 1)
-        right = QVBoxLayout()
-        right.setSpacing(14)
-        right.addWidget(self._play_card())
-        right.addWidget(self._reset_card())
-        right.addStretch(1)
-        body.addLayout(left, 3)
-        body.addLayout(right, 2)
+        body.setContentsMargins(16, 14, 16, 0)
+        body.setSpacing(22)
+        body.addLayout(self._left(), 1)
+        body.addWidget(self._right())
         outer.addLayout(body, 1)
 
-        foot = QHBoxLayout()
-        self.status = label("", "small")
-        foot.addWidget(self.status, 1)
-        foot.addWidget(label(f"v{__version__}", "small"))
+        self.msg = MessageBox(17)
+        foot = QVBoxLayout()
+        foot.setContentsMargins(14, 10, 14, 12)
+        foot.addWidget(self.msg)
         outer.addLayout(foot)
 
-        self._status_timer = QTimer(self, singleShot=True, timeout=lambda: self.status.setText(""))
+        self._flash_timer = QTimer(self, singleShot=True, timeout=self._end_flash)
         self.poll = QTimer(self, interval=1500, timeout=self.refresh_live)
         self.poll.start()
         self.refresh_all()
 
     # ---------- layout ----------
 
-    def _header(self):
-        h = QHBoxLayout()
-        h.setSpacing(12)
-        logo = QLabel()
-        logo.setPixmap(logo_pixmap(46, self.devicePixelRatioF()))
-        h.addWidget(logo)
-        t = QVBoxLayout()
-        t.setSpacing(0)
-        t.addWidget(label("BOUNDLESS BLACK 2", "brand"))
-        t.addWidget(label("Soul Link", "title"))
-        h.addLayout(t)
-        h.addStretch(1)
-        pill = QFrame()
-        pill.setObjectName("pill")
-        pl = QHBoxLayout(pill)
-        pl.setContentsMargins(14, 4, 16, 4)
-        pl.setSpacing(8)
-        pl.addWidget(label("RUN", "caption"))
-        self.run_num = label("1", "runnum")
-        pl.addWidget(self.run_num)
-        pill.setToolTip("Your Soul Link run number. Change it in Settings.")
-        h.addWidget(pill)
-        h.addWidget(button("⚙  Settings", None, self.open_settings))
-        return h
+    def _left(self):
+        v = QVBoxLayout()
+        v.setSpacing(0)
+        self.cont = ContinueBox()
+        v.addWidget(self.cont)
 
-    def _run_card(self):
-        f, lay = card()
-        top = QHBoxLayout()
-        top.addWidget(label("CURRENT RUN", "caption"))
-        top.addStretch(1)
-        self.started = label("", "small")
-        top.addWidget(self.started)
-        lay.addLayout(top)
+        grid = QGridLayout()
+        grid.setContentsMargins(6, 12, 6, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.slots = [PartySlot(self.sprites) for _ in range(6)]
+        for i, slot in enumerate(self.slots):
+            grid.addWidget(slot, i // 2, i % 2)
+        v.addLayout(grid)
+        v.addSpacing(16)
 
-        trainer = QHBoxLayout()
-        trainer.setSpacing(8)
-        self.trainer = label("", "h2")
-        trainer.addWidget(self.trainer)
-        self.stats_box = QHBoxLayout()
-        self.stats_box.setSpacing(6)
-        trainer.addLayout(self.stats_box)
-        trainer.addStretch(1)
-        lay.addLayout(trainer)
-
-        party = QHBoxLayout()
-        party.setSpacing(8)
-        self.slots = [MonSlot(self.sprites) for _ in range(6)]
-        for s in self.slots:
-            party.addWidget(s)
-        party.addStretch(1)
-        lay.addLayout(party)
-        self.no_save = label("", "muted", wrap=True)
-        lay.addWidget(self.no_save)
-
-        lay.addSpacing(2)
-        lay.addWidget(hline())
-        lay.addSpacing(2)
-        codes = QGridLayout()
-        codes.setHorizontalSpacing(18)
-        codes.setVerticalSpacing(4)
-        codes.addWidget(label("SHARE CODE", "caption"), 0, 0)
-        codes.addWidget(label("ROM FINGERPRINT", "caption"), 0, 1)
-        code_row = QHBoxLayout()
-        code_row.setSpacing(8)
-        self.code = label("", "code", select=True)
-        code_row.addWidget(self.code)
-        self.copy_btn = button("Copy", "small", self.copy_code)
-        self.setcode_btn = button("Set code…", "small", self.open_set_code)
-        code_row.addWidget(self.copy_btn)
-        code_row.addWidget(self.setcode_btn)
-        code_row.addStretch(1)
-        codes.addLayout(code_row, 1, 0)
-        self.fp = label("", "code", select=True)
-        self.fp.setToolTip("CRC32 of the ROM you play. Your partner's should be the same,\n"
-                           "which proves you're both playing the identical game.")
-        codes.addWidget(self.fp, 1, 1)
-        codes.setColumnStretch(0, 1)
-        lay.addLayout(codes)
-        self.code_hint = label("", "small", wrap=True)
-        lay.addWidget(self.code_hint)
-        return f
-
-    def _play_card(self):
-        f, lay = card(spacing=9)
-        top = QHBoxLayout()
-        self.dot = label("●")
-        top.addWidget(self.dot)
-        self.melon_state = label("", "muted")
-        top.addWidget(self.melon_state)
-        top.addStretch(1)
-        lay.addLayout(top)
-        self.play_btn = button("▶   Play", "primary", self.play)
-        lay.addWidget(self.play_btn)
-        lay.addSpacing(4)
-        lay.addWidget(label("GRAPHICS", "caption"))
-        self.mode = Segmented([("speed", "⚡  Speed"), ("hd", "✦  HD")], self.store.config["speed_mode"])
-        self.mode.changed.connect(lambda k: self.set_cfg("speed_mode", k))
-        lay.addWidget(self.mode)
-        self.mode_desc = label("", "small", wrap=True)
-        lay.addWidget(self.mode_desc)
-        lay.addSpacing(2)
-        lay.addWidget(label("TURBO LIMIT", "caption"))
-        self.turbo = Segmented(melon.TURBO_CHOICES, self.store.config["turbo"])
-        self.turbo.changed.connect(lambda k: self.set_cfg("turbo", k))
-        lay.addWidget(self.turbo)
-        self.turbo_keys = label("", "small", wrap=True)
-        lay.addWidget(self.turbo_keys)
-        self.pending = label("", "warn", wrap=True)
-        lay.addWidget(self.pending)
-        return f
-
-    def _reset_card(self):
-        f, lay = card("dangerCard", spacing=8)
-        lay.addWidget(label("RUN OVER?", "caption"))
-        lay.addWidget(label("Start again from the Bianca save with a freshly randomized ROM. "
-                            "Your current save moves to Past runs, so nothing is lost.", "muted", wrap=True))
         row = QHBoxLayout()
-        self.template_state = label("", "small", wrap=True)
-        row.addWidget(self.template_state, 1)
-        self.reset_btn = button("⟲  Reset run", "danger", self.open_reset)
-        row.addWidget(self.reset_btn)
-        lay.addLayout(row)
-        return f
+        row.setSpacing(8)
+        row.addWidget(Tab("SHARE CODE"))
+        self.code = QLineEdit()
+        self.code.setReadOnly(True)
+        self.code.setPlaceholderText("unknown")
+        set_placeholder_color(self.code)
+        self.code.setFont(pfont(16))
+        row.addWidget(self.code, 1)
+        self.copy_btn = key("COPY", self.copy_code)
+        self.setcode_btn = key("SET", self.open_set_code)
+        row.addWidget(self.copy_btn)
+        row.addWidget(self.setcode_btn)
+        v.addLayout(row)
+        v.addSpacing(8)
 
-    def _history_card(self):
-        f, lay = card(spacing=8)
-        top = QHBoxLayout()
-        top.addWidget(label("PAST RUNS", "caption"))
-        top.addStretch(1)
-        top.addWidget(button("Open folder", "ghost", self.open_runs_folder))
-        lay.addLayout(top)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        fp_tab = Tab("ROM CHECK")
+        row.addWidget(fp_tab)
+        self.fp = Text("", 16, WHITE, select=True)
+        row.addWidget(self.fp)
+        row.addStretch(1)
+        tip = ("CRC32 of the ROM you play. Your partner's should be the same, "
+               "which proves you're both playing the identical game.")
+        for w in (fp_tab, self.fp):
+            self.tips.watch(w, tip)
+        v.addLayout(row)
+        self.code_hint = Text("Paste the code the randomizer showed for this ROM, so this run can be rebuilt "
+                              "later. Without it, a reset keeps this run's 512 MB ROM in Past runs.",
+                              13, SOFT, wrap=True)
+        v.addSpacing(6)
+        v.addWidget(self.code_hint)
+        v.addSpacing(14)
+
+        row = QHBoxLayout()
+        row.addWidget(Tab("PAST RUNS"))
+        row.addStretch(1)
+        row.addWidget(key("FOLDER", self.open_runs_folder, "Open the Past runs folder"))
+        v.addLayout(row)
+        v.addSpacing(6)
         self.hist_area = QScrollArea()
         self.hist_area.setWidgetResizable(True)
         self.hist_area.setFrameShape(QFrame.Shape.NoFrame)
         self.hist_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.hist_inner = QWidget()
         self.hist_lay = QVBoxLayout(self.hist_inner)
-        self.hist_lay.setContentsMargins(0, 0, 4, 0)
+        self.hist_lay.setContentsMargins(0, 0, 0, 0)
         self.hist_lay.setSpacing(6)
         self.hist_area.setWidget(self.hist_inner)
-        lay.addWidget(self.hist_area, 1)
-        f.setMinimumHeight(140)
-        return f
+        self.hist_area.setMinimumHeight(44)
+        v.addWidget(self.hist_area, 1)
+        return v
+
+    def _right(self):
+        w = QWidget()
+        w.setFixedWidth(320)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.play_btn = OctButton("PLAY", "go", 28, 62, self.play)
+        v.addWidget(self.play_btn)
+        v.addSpacing(14)
+        cfg = self.store.config
+        self.mode = ChoiceRow("GRAPHICS", [("speed", "SPEED"), ("hd", "HD")], cfg["speed_mode"])
+        self.mode.changed.connect(lambda k: self.set_cfg("speed_mode", k))
+        self.turbo = ChoiceRow("TURBO", [(k, t.upper()) for k, t in melon.TURBO_CHOICES], cfg["turbo"])
+        self.turbo.changed.connect(lambda k: self.set_cfg("turbo", k))
+        self.turbo_key = ValueRow("TURBO KEY")
+        self.tips.watch(self.turbo, "The fastest melonDS may run while turbo is on.")
+        self.tips.watch(self.turbo_key, "Set in melonDS under Config, Input and hotkeys.")
+        v.addWidget(panel([self.mode, self.turbo, self.turbo_key]))
+        v.addSpacing(16)
+        self.reset_btn = OctButton("RESET RUN", "stop", 19, 46, self.open_reset)
+        self.tips.watch(self.reset_btn, "Start again from the Bianca save with a freshly randomized ROM.")
+        v.addWidget(self.reset_btn)
+        v.addSpacing(7)
+        self.after = Text("Your current save moves to Past runs.", 14, SOFT, wrap=True,
+                          align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        v.addWidget(self.after)
+        v.addStretch(1)
+        return w
+
+    # ---------- the message box ----------
+
+    def _hovered(self, text):
+        self._hover_text = text
+        self._show_message()
+
+    def _end_flash(self):
+        self._flash_text = ""
+        self._show_message()
+
+    def flash(self, text, ms=5000):
+        self._flash_text = text
+        self._flash_timer.start(ms)
+        self._show_message()
+
+    def _show_message(self):
+        if self._hover_text:
+            self.msg.say(self._hover_text)
+        elif self._flash_text:
+            self.msg.say(self._flash_text)
+        else:
+            self.msg.say(*self._idle)
 
     # ---------- refresh ----------
 
     def refresh_all(self):
         st, cfg = self.store.state, self.store.config
-        self.run_num.setText(str(st["run"]))
-        self.started.setText(f"started {fmt_time(st['started'])}" if st.get("started") else "")
+        self.run_tag.set(st["run"])
+        self.run_tag.setToolTip(f"Started {fmt_time(st['started'])}" if st.get("started") else "")
         code = st.get("code")
-        self.code.setText(code or "unknown")
-        self.code.setObjectName("code" if code else "muted")
-        repolish(self.code)
+        self.code.setText(code or "")
         self.copy_btn.setVisible(bool(code))
-        self.setcode_btn.setText("Change…" if code else "Set code…")
-        self.code_hint.setText("" if code else
-                               "Paste the code the randomizer showed for this ROM, so this run can be "
-                               "rebuilt later. Without it, Reset keeps this run's 512 MB ROM in Past runs.")
+        self.setcode_btn.setText("EDIT" if code else "SET")
         self.code_hint.setVisible(not code)
         self.mode.set(cfg["speed_mode"])
         self.turbo.set(cfg["turbo"])
-        self.mode_desc.setText(
-            "Fastest turbo (about 6–8×), at the DS's own sharp pixels."
-            if cfg["speed_mode"] == "speed" else
-            f"Smooth {cfg['hd_scale']}× graphics, but a slower turbo.")
-        self._refresh_template()
+        self.tips.watch(self.mode, self._mode_text())
         self._refresh_history()
         self.refresh_live(force=True)
         self._check_fingerprint()
+
+    def _mode_text(self):
+        cfg = self.store.config
+        return ("SPEED: the fastest turbo (about 6–8×), at the DS's own sharp pixels."
+                if cfg["speed_mode"] == "speed" else
+                f"HD: smooth {cfg['hd_scale']}× graphics, but a slower turbo.")
 
     def refresh_live(self, force: bool = False):
         if self.busy:
@@ -372,13 +421,9 @@ class MainWindow(QMainWindow):
                 self.flash(f"melonDS settings updated ({len(changed)} changed).")
         self._running_pids = pids
         running = bool(pids)
-        self.dot.setStyleSheet(f"color: {'#3ddc97' if running else '#5b6476'}; font-size: 11pt;")
-        self.melon_state.setText("melonDS is running" if running else "melonDS is closed")
-        self.play_btn.setText("⧉   Show melonDS" if running else "▶   Play")
-        pend = melon.pending_profile(exe, self.store.config) if exe.exists() else {}
-        self.pending.setText("These changes apply the next time melonDS starts." if running and pend else "")
-        self.pending.setVisible(bool(running and pend))
-        self.turbo_keys.setText("Turbo: " + melon.turbo_keys(exe) if exe.exists() else "")
+        self.play_btn.setText("BACK TO GAME" if running else "PLAY")
+        self.play_btn.setToolTip("Bring melonDS to the front" if running else "")
+        self.turbo_key.value.setText(melon.turbo_keys(exe) if exe.exists() else "—")
         # the live save: re-read only when melonDS writes it
         sav = melon.save_path(exe, rom)
         try:
@@ -388,45 +433,32 @@ class MainWindow(QMainWindow):
         if force or sig != self._save_sig:
             self._save_sig = sig
             self.summary = runs.save_summary(sav) if sig[1] else None
-            self._show_summary(sav)
+            self._show_summary()
+        if force or not hasattr(self, "_tpl_problem"):
+            self._tpl_problem = runs.template_problem(self.store.path("template_save"))
+            self.reset_btn.setEnabled(self._tpl_problem is None)
+        self._idle = self._idle_message(running, exe, sav)
+        self._show_message()
 
-    def _show_summary(self, sav: Path):
+    def _idle_message(self, running, exe, sav):
+        if self._tpl_problem:
+            return f"The Bianca save can't be used: {self._tpl_problem}. Fix it in OPTIONS.", True
+        if running and melon.pending_profile(exe, self.store.config):
+            return "melonDS is running. Your new settings apply the next time it starts.", False
+        if not self.summary:
+            if sav.exists():
+                return "The save couldn't be read (melonDS may be writing it).", False
+            return f"No save yet. melonDS makes {sav.name} when you save in game.", False
+        if not self.summary["party"]:
+            return ("melonDS is running. " if running else "") + "No Pokémon yet: this is the start of the run.", False
+        return ("melonDS is running." if running else "melonDS is closed. Ready to play!"), False
+
+    def _show_summary(self):
         s = self.summary
-        while self.stats_box.count():
-            w = self.stats_box.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        if not s:
-            self.trainer.setText("No save yet")
-            self.no_save.setText(f"melonDS will create {sav.name} when you save in game."
-                                 if not sav.exists() else "The save couldn't be read (melonDS may be writing it).")
-            self.no_save.show()
-            for slot in self.slots:
-                slot.set_mon(None)
-            return
-        self.no_save.hide()
-        self.trainer.setText(s["trainer"] or "Trainer")
-        for t in (f"{s['playtime']} played", f"{s['badges']} badge{'s' * (s['badges'] != 1)}",
-                  f"{len(s['party'])} in party" + (f" · {s['boxed']} boxed" if s["boxed"] else "")):
-            self.stats_box.addWidget(label(t, "chip"))
+        self.cont.show_summary(s)
+        party = s["party"] if s else []
         for i, slot in enumerate(self.slots):
-            slot.set_mon(s["party"][i] if i < len(s["party"]) else None)
-        if not s["party"]:
-            self.no_save.setText("No Pokémon yet: this is the start of the run.")
-            self.no_save.show()
-
-    def _refresh_template(self):
-        tpl = self.store.path("template_save")
-        problem = runs.template_problem(tpl)
-        if problem:
-            self.template_state.setText(f"⚠  Bianca save: {problem}. Fix it in Settings.")
-            self.template_state.setObjectName("warn")
-        else:
-            s = runs.save_summary(tpl)
-            self.template_state.setText(f"✓  Bianca save ready ({s['playtime']} played, no Pokémon)")
-            self.template_state.setObjectName("small")
-        repolish(self.template_state)
-        self.reset_btn.setEnabled(problem is None)
+            slot.set_mon(party[i] if i < len(party) else None)
 
     def _refresh_history(self):
         while self.hist_lay.count():
@@ -435,42 +467,63 @@ class MainWindow(QMainWindow):
                 it.widget().deleteLater()
         hist = self.store.state["history"]
         if not hist:
-            self.hist_lay.addWidget(label("No past runs yet. When you reset, the run you're leaving shows up here "
-                                          "and can be restored.", "muted", wrap=True))
+            self.hist_lay.addWidget(Text("None yet. When you reset, the run you leave is kept here and can be "
+                                         "restored.", 14, SOFT, wrap=True))
         for h in hist:
             self.hist_lay.addWidget(self._history_row(h))
         self.hist_lay.addStretch(1)
 
     def _history_row(self, h):
-        row = QFrame()
-        row.setObjectName("row")
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(14, 9, 10, 9)
-        lay.setSpacing(14)
-        lay.addWidget(label(f"Run {h['run']}", "h3"))
-        info = QVBoxLayout()
-        info.setSpacing(1)
-        s = h.get("summary")
-        bits = [f"{fmt_time(h.get('started'), False)} → {fmt_time(h.get('ended'), False)}"]
-        if s:
-            bits += [f"{s['playtime']} played", f"{s['badges']} badge{'s' * (s['badges'] != 1)}"]
-        info.addWidget(label("  ·  ".join(bits), "muted", wrap=True))
-        party = ", ".join(f"{m['name']} {m['level']}" for m in (s or {}).get("party", [])) or "no Pokémon"
-        info.addWidget(label(party, "small", wrap=True))
-        code = label(h.get("code") or "code unknown, so its ROM was kept", "small", wrap=True)
-        code.setStyleSheet('font-family: "Cascadia Mono", "Consolas"; font-size: 8.5pt;' if h.get("code") else "")
-        info.addWidget(code)
-        for i in range(info.count()):   # let text wrap instead of widening the row
-            info.itemAt(i).widget().setMinimumWidth(1)
-        lay.addLayout(info, 1)
+        row, outer = box("row", (12, 3, 5, 3))
+        lay = QHBoxLayout()
+        lay.setSpacing(12)
+        outer.addLayout(lay)
+        s = h.get("summary") or {}
+        lay.addWidget(Text(f"RUN {h['run']}", 15, INK, INK_SHADOW))
+        lay.addWidget(Text(fmt_span(h.get("started"), h.get("ended")), 14, INK, INK_SHADOW))
+        if s.get("playtime"):
+            lay.addWidget(Text(s["playtime"], 14, INK, INK_SHADOW))
+        party = s.get("party") or []
+        if party:
+            icons = QHBoxLayout()
+            icons.setSpacing(0)
+            for m in party:
+                icons.addWidget(self._mini_sprite(m))
+            lay.addLayout(icons)
+        else:
+            lay.addWidget(Text("no Pokémon", 14, "#6a7487", None))
+        lay.addStretch(1)
         can = bool(h.get("save")) and (bool(h.get("code")) or h.get("has_rom"))
-        rb = button("Restore", "small", lambda _=False, e=h: self.restore(e),
-                    tip="Bring this run back. Your current run moves to Past runs first."
-                    if can else "This run can't be rebuilt (no save, or no code and no ROM).")
+        rb = key("RESTORE", lambda _=False, e=h: self.restore(e),
+                 "Bring this run back. Your current run moves to Past runs first."
+                 if can else "This run can't be rebuilt (no save, or no code and no ROM).")
         rb.setEnabled(can)
         lay.addWidget(rb)
-        lay.addWidget(button("Folder", "small", lambda _=False, p=h["folder"]: self.open_path(p)))
+        lay.addWidget(key("FOLDER", lambda _=False, p=h["folder"]: self.open_path(p), "Open this run's folder"))
+        bits = [f"Run {h['run']}: {fmt_time(h.get('started'))} to {fmt_time(h.get('ended'))}"]
+        if s:
+            n = s.get("badges", 0)
+            bits.append(f"{s.get('playtime', '?')} played, {n} badge{'s' * (n != 1)}")
+        if party:
+            bits.append(", ".join(f"{m['name']} Lv.{m.get('level') or '?'}" for m in party))
+        bits.append(h.get("code") or "Code unknown, so its ROM was kept.")
+        row.setToolTip("\n".join(bits))
         return row
+
+    def _mini_sprite(self, m):
+        lb = QLabel()
+        lb.setFixedSize(28, 28)
+        lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        dex = mon_dex(m)
+
+        def show(img, label=lb):
+            try:
+                label.setPixmap(scaled_sprite(img, 26, 26, label.devicePixelRatioF()))
+            except RuntimeError:   # the row was rebuilt while the sprite downloaded
+                pass
+        if dex:
+            self.sprites.get(dex, show)
+        return lb
 
     def _check_fingerprint(self):
         """Fingerprint = CRC32 of the game ROM, recomputed (0.5 s) only when the file changes.
@@ -481,13 +534,13 @@ class MainWindow(QMainWindow):
         except OSError:
             self.fp.setText("ROM missing")
             return
-        key = [stat.st_size, stat.st_mtime_ns]
-        if st.get("fingerprint_key") == key and st.get("fingerprint"):
+        k = [stat.st_size, stat.st_mtime_ns]
+        if st.get("fingerprint_key") == k and st.get("fingerprint"):
             self.fp.setText(st["fingerprint"])
             return
         if self._fp_job:
             return
-        self.fp.setText("checking…")
+        self.fp.setText("checking...")
 
         def done(crc):
             self._fp_job = None
@@ -496,7 +549,7 @@ class MainWindow(QMainWindow):
             if st.get("code") and st.get("fingerprint") and crc != st["fingerprint"]:
                 st["code"] = None
                 self.flash("Your ROM was changed outside the launcher, so the old share code was cleared.", 9000)
-            st["fingerprint"], st["fingerprint_key"] = crc, key
+            st["fingerprint"], st["fingerprint_key"] = crc, k
             self.store.save()
             self.refresh_all()
         self._fp_job = self.run_task(lambda step, line: rando.file_crc32(rom), done,
@@ -513,18 +566,15 @@ class MainWindow(QMainWindow):
         t.start()
         return t
 
-    def flash(self, text, ms=5000):
-        self.status.setText(text)
-        self._status_timer.start(ms)
-
-    def set_cfg(self, key, value):
-        self.store.config[key] = value
+    def set_cfg(self, k, value):
+        self.store.config[k] = value
         self.store.save()
         exe = self.store.path("melonds_exe")
         if exe.exists() and not melon.running(exe):
-            if self._apply_profile():
-                self.flash("melonDS settings updated.")
+            self._apply_profile()
         self.refresh_all()
+        if k == "speed_mode":
+            self.flash(self._mode_text())
 
     def _apply_profile(self):
         exe = self.store.path("melonds_exe")
@@ -539,19 +589,19 @@ class MainWindow(QMainWindow):
         procs = melon.running(exe) if exe.exists() else []
         if procs:
             if not melon.bring_to_front(procs[0].pid):
-                self.flash("melonDS is running but its window couldn't be focused.")
+                self.flash("melonDS is running but its window couldn't be brought to the front.")
             return
-        for what, p in (("melonDS", exe), ("Game ROM", rom)):
+        for what, p in (("melonDS", exe), ("The game ROM", rom)):
             if not p.exists():
-                return self.warn(f"{what} not found", f"{p}\n\nFix it in Settings.")
+                return self.warn(f"{what} wasn't found", f"{p}\n\nFix it in OPTIONS.")
         self._apply_profile()
         melon.launch(exe, rom)
-        self.flash("Starting melonDS…")
+        self.flash("Starting melonDS...")
 
     def copy_code(self):
         QGuiApplication.clipboard().setText(self.store.state.get("code") or "")
-        self.copy_btn.setText("Copied ✓")
-        QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy"))
+        self.copy_btn.setText("COPIED")
+        QTimer.singleShot(1500, lambda: self.copy_btn.setText("COPY"))
 
     def open_path(self, p):
         p = Path(p)
@@ -566,9 +616,8 @@ class MainWindow(QMainWindow):
         self.open_path(d)
 
     def warn(self, title, text):
-        box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, self)
-        dark_titlebar(box)
-        box.exec()
+        from .dialogs import tell
+        tell(self, title, text)
 
     def open_settings(self):
         from .dialogs import SettingsDialog
@@ -596,7 +645,7 @@ class MainWindow(QMainWindow):
         if confirm(self, f"Restore Run {entry['run']}?",
                    f"{now} moves to Past runs first, so you can switch back to it later.\n\n"
                    "melonDS will be closed: save in game first if you want to keep recent progress.",
-                   f"Restore Run {entry['run']}"):
+                   f"RESTORE RUN {entry['run']}"):
             ResetDialog(self, restoring=entry).exec()
             self.refresh_all()
 
@@ -627,14 +676,17 @@ def main():
     except config.ConfigError as e:
         QMessageBox.critical(None, "BB2 Soul Link", str(e))
         sys.exit(1)
-    app.setStyleSheet(stylesheet(store.data_dir / "ui"))
+    load_fonts()
+    app.setFont(pfont(15))
+    QToolTip.setFont(pfont(14))
+    app.setStyleSheet(stylesheet())
     app.setWindowIcon(app_icon())
     win = MainWindow(store)
     shot = os.environ.get("BB2SL_SHOT")
     if shot:
         win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
     win.show()
-    if shot:   # dev aid: BB2SL_SHOT=out.png [BB2SL_SHOT_VIEW=main|settings|options|reset|progress]
+    if shot:   # dev aid: BB2SL_SHOT=out.png [BB2SL_SHOT_VIEW=main|settings|options|reset|progress|...]
         from .dialogs import dev_screenshot
         QTimer.singleShot(2500, lambda: dev_screenshot(win, shot, os.environ.get("BB2SL_SHOT_VIEW", "main")))
     sys.exit(app.exec())

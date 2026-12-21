@@ -1,111 +1,149 @@
-"""Reset/Restore, Settings, randomizer options and share-code dialogs."""
+"""Reset/Restore, Options, randomizer options and share-code dialogs, plus yes/no prompts."""
 from __future__ import annotations
 
 import os
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QRadioButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QPainter
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
+                               QPlainTextEdit, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import config, melon, rando, runs
-from .ui_kit import (Task, button, chips_widget, dark_titlebar, hline, label, repolish)
+from . import __version__, config, melon, rando, runs
+from .ui_kit import (BAD, BAD_INK, CODE_BLUE, INK, INK_SHADOW, LABEL_BLUE, OK, OPT_LABEL, OPT_OFF, PALE, SOFT, WARN,
+                     WHITE, Bar, ChoiceRow, CycleRow, HoverTips, MessageBox, OctButton, PickPanel, StepIcon, Tab,
+                     Task, Text, ValueRow, box, dark_titlebar, key, paint_backdrop, panel, pfont)
 
 
 class Dialog(QDialog):
-    def __init__(self, parent, title):
+    """A screen in the launcher's style: title bar, content on the grid, and optionally
+    a message box at the bottom that explains whatever the mouse is over."""
+
+    def __init__(self, parent, title: str, message: str | None = None, width: int = 560):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(26, 22, 26, 20)
-        self.lay.setSpacing(10)
+        self.setMinimumWidth(width)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.bar = Bar(title.upper(), px=20, height=40)
+        outer.addWidget(self.bar)
+        body = QWidget()
+        self.lay = QVBoxLayout(body)
+        self.lay.setContentsMargins(18, 14, 18, 14)
+        self.lay.setSpacing(8)
+        outer.addWidget(body, 1)
+        self.msg, self._idle = None, message or ""
+        if message is not None:
+            self.msg = MessageBox(15, lines=2)
+            self.msg.say(message)
+            foot = QVBoxLayout()
+            foot.setContentsMargins(14, 0, 14, 12)
+            foot.addWidget(self.msg)
+            outer.addLayout(foot)
+        self.tips = HoverTips(self._hovered, self)
+
+    def paintEvent(self, e):
+        paint_backdrop(self, QPainter(self))
 
     def showEvent(self, e):
         super().showEvent(e)
         dark_titlebar(self)
 
-    def buttons(self, *btns, left=()):
+    def _hovered(self, text):
+        if self.msg:
+            self.msg.say(text or self._idle)
+
+    def say(self, text: str, warn: bool = False) -> None:
+        """Changes the message box's resting text."""
+        self._idle = text
+        if self.msg:
+            self.msg.say(text, warn)
+
+    def section(self, title: str, *right) -> None:
         row = QHBoxLayout()
-        for b in left:
-            row.addWidget(b)
+        row.addWidget(Tab(title))
         row.addStretch(1)
-        for b in btns:
-            row.addWidget(b)
-        self.lay.addSpacing(6)
+        for w in right:
+            row.addWidget(w)
+        self.lay.addSpacing(4)
         self.lay.addLayout(row)
 
+    def buttons(self, *btns, left=(), into=None):
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        for b in left:
+            row.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        for b in btns:
+            if isinstance(b, OctButton):
+                b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                b.setFixedWidth(max(170, b.sizeHint().width()))
+            row.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay = into or self.lay
+        lay.addSpacing(8)
+        lay.addLayout(row)
 
-def confirm(parent, title, text, ok_text) -> bool:
-    box = QMessageBox(parent)
-    box.setWindowTitle(title)
-    box.setText(f"<b style='font-size:12pt'>{title}</b>")
-    box.setInformativeText(text)
-    ok = box.addButton(ok_text, QMessageBox.ButtonRole.AcceptRole)
-    ok.setObjectName("dangerFill")
-    box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-    dark_titlebar(box)
-    box.exec()
-    return box.clickedButton() is ok
+
+def confirm(parent, title: str, text: str, ok_text: str) -> bool:
+    """A yes/no question in the game's message box."""
+    d = Dialog(parent, title.rstrip("?"), width=500)
+    m = MessageBox(16)
+    m.say(f"{title}\n\n{text}")
+    d.lay.addWidget(m)
+    d.buttons(key("CANCEL", d.reject), OctButton(ok_text, "stop", 16, 40, d.accept))
+    return d.exec() == QDialog.DialogCode.Accepted
 
 
-class ClickFrame(QFrame):
-    clicked = Signal()
+def tell(parent, title: str, text: str) -> None:
+    d = Dialog(parent, title, width=480)
+    m = MessageBox(16)
+    m.say(text)
+    d.lay.addWidget(m)
+    d.buttons(key("OK", d.accept))
+    d.exec()
 
-    def mousePressEvent(self, e):
-        self.clicked.emit()
-        super().mousePressEvent(e)
+
+ON_OFF = [(True, "ON"), (False, "OFF")]
 
 
 # ---------------- randomizer options ----------------
 
 class OptionsDialog(Dialog):
     def __init__(self, parent, options: dict):
-        super().__init__(parent, "Randomizer options")
-        self.lay.addWidget(label("Randomizer options", "h2"))
-        self.lay.addWidget(label("Used when you make a new seed. These are the same choices as in the BB2 "
-                                 "Randomizer app, and your partner gets them automatically through the "
-                                 "share code.", "muted", wrap=True))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(5)
-        self.boxes = {}
-        for i, (key, text, tip) in enumerate(rando.TOGGLES):
-            cb = QCheckBox(text.replace("&", "&&"))   # a lone & would become a shortcut marker
-            cb.setChecked(bool(options.get(key)))
-            self.boxes[key] = cb
-            grid.addWidget(cb, i, 0)
-            grid.addWidget(label(tip, "small"), i, 1)
-        self.lay.addLayout(grid)
-        self.lay.addSpacing(4)
-        self.lay.addWidget(label("DIFFICULTY", "caption"))
-        form = QGridLayout()
-        form.setHorizontalSpacing(14)
+        super().__init__(parent, "Randomizer", "Used when you make a new seed. Your partner gets the same "
+                                               "options from your share code.", width=600)
+        self.rows = {}
+        rows = []
+        for k, text, tip in rando.TOGGLES:
+            r = ChoiceRow(text, ON_OFF, bool(options.get(k)))
+            self.tips.watch(r, tip[0].upper() + tip[1:] + ".")
+            self.rows[k] = r
+            rows.append(r)
+        self.section("RANDOMIZE")
+        self.lay.addWidget(panel(rows))
+        self.section("DIFFICULTY")
         self.combos = {}
-        for i, (key, text, names) in enumerate(rando.CHOICES):
-            c = QComboBox()
-            c.addItems(names)
-            c.setCurrentIndex(int(options.get(key, 0)))
-            self.combos[key] = c
-            form.addWidget(label(text), i, 0)
-            form.addWidget(c, i, 1)
-        form.setColumnStretch(2, 1)
-        self.lay.addLayout(form)
-        self.buttons(button("Cancel", None, self.reject), button("Use these", "accent", self.accept),
-                     left=[button("Randomizer defaults", "ghost", self.defaults)])
+        crow = []
+        for k, text, names in rando.CHOICES:
+            c = CycleRow(text, names, int(options.get(k, 0)))
+            self.combos[k] = c
+            crow.append(c)
+        self.lay.addWidget(panel(crow))
+        self.buttons(key("CANCEL", self.reject), OctButton("USE THESE", "go", 17, 40, self.accept),
+                     left=[key("DEFAULTS", self.defaults, "The BB2 Randomizer app's own defaults")])
 
     def defaults(self):
-        for k, cb in self.boxes.items():
-            cb.setChecked(rando.DEFAULT_OPTIONS[k])
+        for k, r in self.rows.items():
+            r.set(rando.DEFAULT_OPTIONS[k])
         for k, c in self.combos.items():
-            c.setCurrentIndex(rando.DEFAULT_OPTIONS[k])
+            c.set(rando.DEFAULT_OPTIONS[k])
 
     def options(self) -> dict:
-        o = {k: cb.isChecked() for k, cb in self.boxes.items()}
-        o.update({k: c.currentIndex() for k, c in self.combos.items()})
+        o = {k: bool(r.value()) for k, r in self.rows.items()}
+        o.update({k: c.index for k, c in self.combos.items()})
         return o
 
 
@@ -113,83 +151,76 @@ class OptionsDialog(Dialog):
 
 class SettingsDialog(Dialog):
     def __init__(self, main):
-        super().__init__(main, "Settings")
+        super().__init__(main, "Options", "The launcher only changes melonDS's settings while melonDS is closed.",
+                         width=780)
         self.main, self.store = main, main.store
         cfg = self.store.config
-        self.setMinimumWidth(760)
-        self.lay.addWidget(label("Settings", "h2"))
-        self.lay.addWidget(label("FILES", "caption"))
+        self.bar.add(Text(f"v{__version__}", 14, PALE))
+        self.section("FILES")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(6)
         self.edits, self.marks = {}, {}
-        for i, (key, text, kind) in enumerate(config.PATHS):
-            e = QLineEdit(cfg[key])
-            mark = label("")
-            mark.setFixedWidth(18)
-            e.textChanged.connect(lambda _t, k=key: self._check(k))
-            self.edits[key], self.marks[key] = e, mark
-            grid.addWidget(label(text), i, 0)
+        for i, (k, text, kind) in enumerate(config.PATHS):
+            e = QLineEdit(cfg[k])
+            e.setFont(pfont(14))
+            mark = Text("", 14, OK)
+            mark.setFixedWidth(64)
+            e.textChanged.connect(lambda _t, kk=k: self._check(kk))
+            self.edits[k], self.marks[k] = e, mark
+            grid.addWidget(Text(text, 15, OPT_LABEL), i, 0)
             grid.addWidget(e, i, 1)
-            grid.addWidget(button("Browse…", "small", lambda _=False, k=key, kd=kind: self._browse(k, kd)), i, 2)
+            grid.addWidget(key("BROWSE", lambda _=False, kk=k, kd=kind: self._browse(kk, kd)), i, 2)
             grid.addWidget(mark, i, 3)
-            self._check(key)
+            self._check(k)
         grid.setColumnStretch(1, 1)
         self.lay.addLayout(grid)
 
-        self.lay.addSpacing(6)
-        self.lay.addWidget(label("RUN", "caption"))
-        row = QHBoxLayout()
-        row.addWidget(label("Current run number"))
+        self.section("RUN")
         self.run = QSpinBox()
         self.run.setRange(1, 9999)
         self.run.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.run.setFixedWidth(80)
+        self.run.setFixedWidth(70)
+        self.run.setFont(pfont(15))
         self.run.setValue(int(self.store.state["run"]))
-        row.addWidget(self.run)
-        row.addWidget(label("  match the run counter on your Soul Link tracker", "small"))
-        row.addStretch(1)
-        self.lay.addLayout(row)
+        run_row = ValueRow("CURRENT RUN No.", widget=self.run)
+        self.tips.watch(run_row, "Match the run counter on your Soul Link tracker.")
+        self.lay.addWidget(panel([run_row]))
 
-        self.lay.addSpacing(6)
-        self.lay.addWidget(label("MELONDS", "caption"))
-        row = QHBoxLayout()
-        row.addWidget(label("HD mode resolution"))
-        self.scale = QComboBox()
-        for s in melon.HD_SCALES:
-            self.scale.addItem(f"{s}×", s)
-        self.scale.setCurrentIndex(max(0, self.scale.findData(int(cfg["hd_scale"]))))
-        row.addWidget(self.scale)
-        row.addWidget(label("  4× already fills a 1080p screen; higher only costs speed", "small"))
-        row.addStretch(1)
-        self.lay.addLayout(row)
-        self.tab = QCheckBox("Tap Tab to switch turbo on and off (only if Tab isn't already bound in melonDS)")
-        self.tab.setChecked(bool(cfg["tab_toggle"]))
-        self.lay.addWidget(self.tab)
-        self.lay.addWidget(label("The launcher sets JIT on, the renderer, the turbo limit and this key in melonDS. "
-                                 "It only edits melonDS's settings while melonDS is closed.", "small", wrap=True))
-        self.buttons(button("Cancel", None, self.reject), button("Save", "accent", self.save))
+        self.section("MELONDS")
+        self.scale = ChoiceRow("HD RESOLUTION", [(s, f"{s}×") for s in melon.HD_SCALES], int(cfg["hd_scale"]))
+        self.tips.watch(self.scale, "How sharp HD mode is. 4× already fills a 1080p screen; higher only costs speed.")
+        self.tab = ChoiceRow("TAB SWITCHES TURBO ON/OFF", ON_OFF, bool(cfg["tab_toggle"]))
+        self.tips.watch(self.tab, "Tap Tab to switch turbo on and off, besides holding the turbo key. "
+                                  "Only if Tab isn't already used in melonDS.")
+        self.lay.addWidget(panel([self.scale, self.tab]))
+        self.buttons(key("CANCEL", self.reject), OctButton("SAVE", "go", 17, 40, self.save))
 
-    def _check(self, key):
-        p = Path(self.edits[key].text().strip())
-        if key == "runs_dir":
-            ok, tip = True, "exists" if p.exists() else "will be created"
-        elif key == "play_rom":
-            ok, tip = p.parent.exists(), "exists" if p.exists() else "will be created by the next reset"
-        elif key == "template_save":
+    def _check(self, k):
+        p = Path(self.edits[k].text().strip())
+        if k == "runs_dir":
+            state, tip = ("FOUND", "This folder exists.") if p.exists() else ("NEW", "Will be created.")
+        elif k == "play_rom":
+            if not p.parent.exists():
+                state, tip = "MISSING", "Its folder doesn't exist."
+            elif p.exists():
+                state, tip = "FOUND", "The ROM you play."
+            else:
+                state, tip = "NEW", "The next reset will create it."
+        elif k == "template_save" and not p.is_file():
+            state, tip = "MISSING", "Not found."
+        elif k == "template_save":
             problem = runs.template_problem(p)
-            ok, tip = problem is None, problem or "a save from before the starter ✓"
+            state, tip = ("BAD", f"Can't use it: {problem}.") if problem else ("FOUND", "A save from before the starter.")
         else:
-            ok, tip = p.is_file(), "found" if p.is_file() else "not found"
-        m = self.marks[key]
-        m.setText("✓" if ok else "✕")
-        m.setObjectName("ok" if ok else "bad")
-        m.setToolTip(tip)
-        self.edits[key].setToolTip(tip)
-        repolish(m)
+            state, tip = ("FOUND", "Found.") if p.is_file() else ("MISSING", "Not found.")
+        self.marks[k].setText(state)
+        self.marks[k].set_color({"FOUND": OK, "NEW": WARN}.get(state, BAD))
+        self.tips.watch(self.edits[k], tip)
+        self.tips.watch(self.marks[k], tip)
 
-    def _browse(self, key, kind):
-        cur = self.edits[key].text().strip()
+    def _browse(self, k, kind):
+        cur = self.edits[k].text().strip()
         start = str(Path(cur).parent) if cur else str(Path.home())
         if kind == "dir":
             p = QFileDialog.getExistingDirectory(self, "Choose folder", cur or start)
@@ -198,14 +229,14 @@ class SettingsDialog(Dialog):
             fn = QFileDialog.getSaveFileName if mode == "save" else QFileDialog.getOpenFileName
             p = fn(self, "Choose file", start, filt)[0]
         if p:
-            self.edits[key].setText(str(Path(p)))
+            self.edits[k].setText(str(Path(p)))
 
     def save(self):
         cfg = self.store.config
-        for key, e in self.edits.items():
-            cfg[key] = e.text().strip()
-        cfg["hd_scale"] = int(self.scale.currentData())
-        cfg["tab_toggle"] = self.tab.isChecked()
+        for k, e in self.edits.items():
+            cfg[k] = e.text().strip()
+        cfg["hd_scale"] = int(self.scale.value())
+        cfg["tab_toggle"] = bool(self.tab.value())
         self.store.state["run"] = self.run.value()
         self.accept()
 
@@ -215,38 +246,36 @@ class SettingsDialog(Dialog):
 class SetCodeDialog(Dialog):
     """Saves a share code for the current run, but only after proving it rebuilds
     exactly the ROM being played (same fingerprint)."""
+    INTRO = ("Paste the code the randomizer showed when it made the ROM you're playing. With it, this exact "
+             "game can be rebuilt any time, so a reset won't need to keep the 512 MB ROM.")
 
     def __init__(self, main):
-        super().__init__(main, "This run's share code")
+        super().__init__(main, "Share code", self.INTRO, width=600)
         self.main, self.store = main, main.store
-        self.setMinimumWidth(600)
-        self.lay.addWidget(label("This run's share code", "h2"))
-        self.lay.addWidget(label("Paste the code the randomizer showed when it made the ROM you're playing. "
-                                 "With it, this exact game can be rebuilt any time, so a reset won't need "
-                                 "to keep the 512 MB ROM.", "muted", wrap=True))
+        self.section("THIS RUN'S CODE")
         self.edit = QLineEdit(self.store.state.get("code") or "")
-        self.edit.setObjectName("codeEdit")
+        self.edit.setFont(pfont(16))
         self.edit.setPlaceholderText("BB2R7-123456789-100E7B-52C01A46")
         self.edit.textChanged.connect(self._validate)
         self.lay.addWidget(self.edit)
-        self.msg = label("", "small", wrap=True)
-        self.lay.addWidget(self.msg)
-        self.go = button("Check and save", "accent", self.check)
-        self.buttons(button("Cancel", None, self.reject), self.go)
+        self.status = Text("", 14, SOFT, wrap=True)
+        self.lay.addWidget(self.status)
+        self.lay.addStretch(1)
+        self.go = OctButton("CHECK CODE", "go", 17, 40, self.check)
+        self.buttons(key("CANCEL", self.reject), self.go)
         self._validate()
 
     def _validate(self):
         try:
             _, seed, o, crc = rando.parse_code(self.edit.text())
         except ValueError as e:
-            self.msg.setText(str(e) if self.edit.text().strip() else "")
-            self.msg.setObjectName("bad")
+            self.status.setText(str(e) if self.edit.text().strip() else "")
+            self.status.set_color(BAD)
             self.go.setEnabled(False)
         else:
-            self.msg.setText(f"Seed {seed} · " + ", ".join(rando.describe(o)))
-            self.msg.setObjectName("small")
+            self.status.setText(f"Seed {seed}. " + ", ".join(rando.describe(o)) + ".")
+            self.status.set_color(SOFT)
             self.go.setEnabled(True)
-        repolish(self.msg)
 
     def check(self):
         code = self.edit.text().strip()
@@ -255,9 +284,7 @@ class SetCodeDialog(Dialog):
         out = Path(tempfile.gettempdir()) / "bb2soullink-check.nds"
         self.go.setEnabled(False)
         self.edit.setEnabled(False)
-        self.msg.setText("Rebuilding the ROM from this code to compare (about 5 seconds)…")
-        self.msg.setObjectName("small")
-        repolish(self.msg)
+        self.say("Rebuilding the ROM from this code to compare (about 5 seconds)...")
 
         def work(step, line):
             try:
@@ -274,18 +301,14 @@ class SetCodeDialog(Dialog):
                 self.store.save()
                 self.accept()
             else:
-                self.msg.setText(f"✕  That code builds a different game (fingerprint {res['fingerprint']}, "
-                                 f"yours is {mine}). Check the code, the options, and that the randomizer "
-                                 "version matches the one that made this ROM.")
-                self.msg.setObjectName("bad")
-                repolish(self.msg)
+                self.say(f"That code builds a different game (ROM check {res['fingerprint']}, yours is {mine}). "
+                         "Check the code, the options, and that the randomizer version matches the one that "
+                         "made this ROM.", warn=True)
                 self.edit.setEnabled(True)
                 self.go.setEnabled(True)
 
         def fail(e):
-            self.msg.setText("✕  " + e)
-            self.msg.setObjectName("bad")
-            repolish(self.msg)
+            self.say(e, warn=True)
             self.edit.setEnabled(True)
             self.go.setEnabled(True)
         self.task = Task(work, self)
@@ -301,36 +324,33 @@ class SetCodeDialog(Dialog):
 
 # ---------------- reset / restore ----------------
 
-SPIN = "◐◓◑◒"
-
-
 class ResetDialog(Dialog):
     def __init__(self, main, restoring: dict | None = None):
-        super().__init__(main, f"Restore Run {restoring['run']}" if restoring else "Reset run")
+        title = f"Restore Run {restoring['run']}" if restoring else "Reset run"
+        super().__init__(main, title, "", width=660)
         self.main, self.store, self.restoring = main, main.store, restoring
         self.running = False
         self.base_crc = None
-        self.setMinimumWidth(660)
-        if not restoring:
-            self.setMinimumHeight(730)
         self.options = dict(self.store.config.get("options") or self._current_options() or rando.DEFAULT_OPTIONS)
         self.stack = QStackedWidget()
-        self.lay.addWidget(self.stack)
+        self.lay.addWidget(self.stack, 1)
         self.stack.addWidget(self._setup_page())
         self.stack.addWidget(self._progress_page())
-        self.spin_i = 0
-        self.spinner = QTimer(self, interval=130, timeout=self._spin)
+        self.dots = 0
+        self.ticker = QTimer(self, interval=350, timeout=self._tick)
         if restoring:
-            self.rows["randomize"][1].setText("Rebuild this run's ROM" if restoring.get("code")
-                                              else "Bring back this run's ROM")
-            self.rows["save"][1].setText("Put this run's save back")
+            self.set_step_text("randomize", "Rebuild this run's ROM" if restoring.get("code")
+                               else "Bring back this run's ROM")
+            self.set_step_text("save", "Put this run's save back")
             self.stack.setCurrentIndex(1)
             QTimer.singleShot(150, self.start)
         else:
+            self.say(f"Run {self.store.state['run']} ends here. Run {self._next_run()} starts from the Bianca "
+                     "save with a freshly randomized ROM.")
             self._update_plan()
-            exe_base = Path(self.store.config["base_rom"])
-            if exe_base.exists():
-                self._crc_task = Task(lambda s, l: rando.file_crc32(exe_base), self)
+            base = Path(self.store.config["base_rom"])
+            if base.exists():
+                self._crc_task = Task(lambda s, l: rando.file_crc32(base), self)
                 self._crc_task.succeeded.connect(self._got_base_crc)
                 self._crc_task.start()
 
@@ -345,74 +365,60 @@ class ResetDialog(Dialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        n = self.store.state["run"]
-        lay.addWidget(label("Reset run", "h2"))
-        lay.addWidget(label(f"Run {n} ends here. Run {self._next_run()} starts from the Bianca save "
-                            "with a freshly randomized ROM.", "muted", wrap=True))
-        lay.addWidget(label("SEED", "caption"))
-        self.opt_new, self.radio_new = self._choice("New random seed",
-                                                "A fresh game. You'll get a code to send to your partner.")
-        lay.addWidget(self.opt_new)
-        self.opt_code, self.radio_code = self._choice("My partner's code",
-                                                  "They randomized first? Use their code so you both play "
-                                                  "the same game.")
+        lay.setSpacing(8)
+
+        lay.addWidget(Tab("SEED"))
+        picks = QHBoxLayout()
+        picks.setSpacing(10)
+        self.pick_new = PickPanel("NEW SEED", "A fresh game. You get a code to send to your partner.")
+        self.pick_code = PickPanel("PARTNER'S CODE", "They randomized first? Use their code to play the same game.")
+        self.seed_group = QButtonGroup(self)
+        for b in (self.pick_new, self.pick_code):
+            self.seed_group.addButton(b)
+            picks.addWidget(b)
+        self.pick_new.setChecked(True)
+        self.seed_group.buttonToggled.connect(lambda *_: self._seed_changed())
+        lay.addLayout(picks)
         self.code_edit = QLineEdit()
-        self.code_edit.setObjectName("codeEdit")
-        self.code_edit.setMinimumHeight(38)
+        self.code_edit.setFont(pfont(15))
         self.code_edit.setPlaceholderText("Paste the share code, e.g. BB2R7-123456789-100E7B-52C01A46")
-        self.code_edit.textChanged.connect(lambda: (self.radio_code.setChecked(True), self._update_plan()))
-        self.opt_code.layout().addWidget(self.code_edit)
-        self.code_msg = label("", "small", wrap=True)
-        self.opt_code.layout().addWidget(self.code_msg)
-        lay.addWidget(self.opt_code)
-        self.seed_group = QButtonGroup(self)   # the radios sit in separate cards, so group them
-        self.seed_group.addButton(self.radio_new)
-        self.seed_group.addButton(self.radio_code)
-        self.radio_new.setChecked(True)
-        self.radio_new.toggled.connect(self._update_plan)
+        self.code_edit.textChanged.connect(lambda: (self.pick_code.setChecked(True), self._update_plan()))
+        lay.addWidget(self.code_edit)
+        self.code_msg = Text("", 14, SOFT, wrap=True)
+        lay.addWidget(self.code_msg)
 
-        head = QHBoxLayout()
-        head.addWidget(label("RANDOMIZER OPTIONS", "caption"))
-        head.addStretch(1)
-        self.change_opts = button("Change…", "ghost", self._edit_options)
-        head.addWidget(self.change_opts)
-        lay.addLayout(head)
-        self.chips_holder = QVBoxLayout()
-        lay.addLayout(self.chips_holder)
-
-        lay.addWidget(label("WHAT HAPPENS", "caption"))
-        self.plan = label("", None, wrap=True)
-        self.plan.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(self.plan)
-        self.launch_cb = QCheckBox("Start melonDS when it's done")
-        self.launch_cb.setChecked(bool(self.store.config.get("launch_after_reset", True)))
-        self.launch_cb.toggled.connect(self._update_plan)
-        lay.addWidget(self.launch_cb)
-        lay.addStretch(1)
         row = QHBoxLayout()
+        row.addWidget(Tab("RANDOMIZER"))
         row.addStretch(1)
-        row.addWidget(button("Cancel", None, self.reject))
-        self.go = button("⟲  Reset run", "dangerFill", self.start)
-        row.addWidget(self.go)
+        self.change_opts = key("CHANGE", self._edit_options)
+        row.addWidget(self.change_opts)
         lay.addSpacing(4)
         lay.addLayout(row)
+        self.opts_text = Text("", 14, WHITE, wrap=True)
+        lay.addWidget(self.opts_text)
+
+        lay.addSpacing(4)
+        lay.addWidget(Tab("WHAT HAPPENS"))
+        plan_box, pl = box(margins=(14, 8, 14, 6))
+        self.plan = Text("", 14, INK, INK_SHADOW, wrap=True, rich=True,
+                         align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        pl.addWidget(self.plan)
+        lay.addWidget(plan_box)
+        self.launch_row = ChoiceRow("START MELONDS AFTERWARDS", [(True, "YES"), (False, "NO")],
+                                    bool(self.store.config.get("launch_after_reset", True)))
+        self.launch_row.changed.connect(lambda _: self._update_plan())
+        lay.addWidget(panel([self.launch_row]))
+        lay.addStretch(1)
+        self.go = OctButton("RESET RUN", "stop", 17, 40, self.start)
+        self.buttons(key("CANCEL", self.reject), self.go, into=lay)
         return page
 
-    def _choice(self, title, sub):
-        f = ClickFrame()
-        f.setObjectName("option")
-        lay = QVBoxLayout(f)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(4)
-        r = QRadioButton(title)
-        r.setStyleSheet("font-weight: 600;")
-        lay.addWidget(r)
-        s = label(sub, "small", wrap=True)
-        s.setContentsMargins(25, 0, 0, 0)
-        lay.addWidget(s)
-        f.clicked.connect(lambda: r.setChecked(True))
-        return f, r
+    def _seed_changed(self):
+        if self.pick_new.isChecked():
+            self.code_edit.clearFocus()
+        else:
+            self.code_edit.setFocus()
+        self._update_plan()
 
     def _next_run(self):
         st = self.store.state
@@ -439,15 +445,12 @@ class ResetDialog(Dialog):
             return None, str(e), None
         warn = None
         if crc and self.base_crc and crc != self.base_crc:
-            warn = (f"⚠  Made from a different base ROM ({crc}, yours is {self.base_crc}), so your games "
-                    "won't match. You both need the same patched v1.0.8 ROM.")
+            warn = (f"Made from a different base ROM ({crc}, yours is {self.base_crc}), so your games won't "
+                    "match. You both need the same patched v1.0.8 ROM.")
         return o, None, warn
 
     def _update_plan(self):
-        new = self.radio_new.isChecked()
-        for f, on in ((self.opt_new, new), (self.opt_code, not new)):
-            f.setProperty("selected", on)
-            repolish(f)
+        new = self.pick_new.isChecked()
         if new:
             opts, err, warn = self.options, None, None
             self.code_msg.setText("")
@@ -455,25 +458,35 @@ class ResetDialog(Dialog):
             opts, err, warn = self._partner()
             if err:
                 self.code_msg.setText(err)
-                self.code_msg.setObjectName("bad")
+                self.code_msg.set_color(BAD)
             elif warn:
                 self.code_msg.setText(warn)
-                self.code_msg.setObjectName("warn")
+                self.code_msg.set_color(WARN)
             elif opts:
-                self.code_msg.setText("✓  Valid code" + (", same base ROM as yours" if self.base_crc else ""))
-                self.code_msg.setObjectName("ok")
+                self.code_msg.setText("A valid code" + (", from the same base ROM as yours." if self.base_crc else "."))
+                self.code_msg.set_color(OK)
             else:
                 self.code_msg.setText("")
-            repolish(self.code_msg)
+        self.code_msg.setVisible(bool(self.code_msg.text()))
         self.change_opts.setVisible(new)
-        while self.chips_holder.count():
-            w = self.chips_holder.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        self.chips_holder.addWidget(chips_widget(rando.describe(opts)) if opts else
-                                    label("They come from your partner's code.", "small"))
+        self.opts_text.setText(", ".join(rando.describe(opts)) + "." if opts else "They come from your partner's code.")
+        self.opts_text.set_color(WHITE if opts else SOFT)
         self.go.setEnabled(bool(new or (opts and not err)))
         self.plan.setText(self._plan_html())
+        self._fit_plan()
+
+    def _fit_plan(self):
+        # a wrapped rich-text label's height doesn't reach the window through the page stack, and
+        # Qt's own estimate for it runs a few pixels short at 125% scaling: pin it, with a line spare
+        # (before the first layout its width isn't known yet: assume a little narrower)
+        w = self.plan.width() if self.plan.isVisible() else 560
+        self.plan.setMinimumHeight(0)       # QLabel's estimate includes its current minimum
+        self.plan.setMinimumHeight(self.plan.heightForWidth(max(w, 300)) + self.plan.fontMetrics().lineSpacing())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.restoring:
+            QTimer.singleShot(0, self._fit_plan)
 
     def _plan_html(self):
         st, cfg = self.store.state, self.store.config
@@ -483,10 +496,11 @@ class ResetDialog(Dialog):
         tpl = Path(cfg["template_save"])
         untouched = sav.exists() and tpl.exists() and sav.read_bytes() == tpl.read_bytes()
         running = bool(melon.running(exe)) if exe.exists() else False
-        items = ["Build the new randomized ROM (about 5 seconds). <span style='color:#8b95a7'>If this fails, "
+        dim = "#6a7487"
+        items = [f"Build the new randomized ROM (about 5 seconds). <span style='color:{dim}'>If this fails, "
                  "nothing is changed.</span>"]
-        items.append("Close melonDS. <span style='color:#ffb84d'>Anything since your last in-game save is "
-                     "lost.</span>" if running else "melonDS is closed, nothing to close.")
+        items.append(f"Close melonDS. <span style='color:{BAD_INK}'>Anything since your last in-game save is "
+                     "lost.</span>" if running else "melonDS is closed, so there's nothing to close.")
         if untouched and not st.get("code"):
             items.append("Your save is still the untouched Bianca save. This run's ROM is kept in Past runs, "
                          "since its share code is unknown.")
@@ -501,8 +515,8 @@ class ResetDialog(Dialog):
         else:
             items.append("There's no current save to keep.")
         items.append("Put the Bianca save in place and swap in the new ROM.")
-        items.append("Start melonDS." if self.launch_cb.isChecked() else "Leave melonDS closed.")
-        return "".join(f"<p style='margin:0 0 5px 0'><span style='color:#2f8cff; font-weight:700'>{i}</span>"
+        items.append("Start melonDS." if self.launch_row.value() else "Leave melonDS closed.")
+        return "".join(f"<p style='margin:0 0 4px 0'><span style='color:{LABEL_BLUE}'>{i}</span>"
                        f"&nbsp;&nbsp;{t}</p>" for i, t in enumerate(items, 1))
 
     # ----- progress page -----
@@ -510,89 +524,75 @@ class ResetDialog(Dialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        self.p_title = label("Resetting…", "h2")
+        lay.setSpacing(8)
+        self.p_title = Text("", 20, WHITE, bold=True, offset=2)
         lay.addWidget(self.p_title)
-        self.p_sub = label("", "muted", wrap=True)
-        lay.addWidget(self.p_sub)
-        self.rows = {}
-        box = QVBoxLayout()
-        box.setSpacing(7)
+        lay.addSpacing(2)
+        self.rows, self.step_text = {}, {}
         for sid, text in runs.STEPS:
             r = QHBoxLayout()
             r.setSpacing(10)
-            icon = label("○", "muted")
-            icon.setFixedWidth(20)
-            icon.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+            icon = StepIcon()
             col = QVBoxLayout()
             col.setSpacing(0)
-            t = label(text)
-            d = label("", "small", wrap=True)
+            t = Text(text, 15, OPT_OFF)
+            d = Text("", 13, SOFT, wrap=True)
             d.hide()
             col.addWidget(t)
             col.addWidget(d)
-            r.addWidget(icon)
+            r.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
             r.addLayout(col, 1)
-            box.addLayout(r)
+            lay.addLayout(r)
             self.rows[sid] = (icon, t, d)
-        lay.addLayout(box)
+            self.step_text[sid] = text
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFixedHeight(96)
         lay.addWidget(self.log)
 
-        self.err = QFrame()
-        self.err.setObjectName("errbox")
-        el = QVBoxLayout(self.err)
-        el.setContentsMargins(14, 10, 14, 10)
-        self.err_text = label("", "bad", wrap=True, select=True)
+        self.err, el = box("errbox", (14, 8, 14, 8))
+        self.err_text = Text("", 15, BAD_INK, INK_SHADOW, wrap=True, select=True)
         el.addWidget(self.err_text)
         self.err.hide()
         lay.addWidget(self.err)
 
-        self.result = QFrame()
-        self.result.setObjectName("resultbox")
-        rl = QVBoxLayout(self.result)
-        rl.setContentsMargins(16, 12, 16, 14)
-        rl.setSpacing(6)
-        self.r_caption = label("SEND THIS CODE TO YOUR PARTNER", "caption")
+        self.result, rl = box(margins=(14, 8, 14, 10), spacing=6)
+        self.r_caption = Text("SEND THIS CODE TO YOUR PARTNER", 14, LABEL_BLUE, INK_SHADOW)
         rl.addWidget(self.r_caption)
         cr = QHBoxLayout()
-        self.r_code = label("", "bigcode", select=True)
+        self.r_code = Text("", 22, CODE_BLUE, None, select=True)
         cr.addWidget(self.r_code)
         cr.addStretch(1)
-        self.r_copy = button("Copy", None, self._copy)
+        self.r_copy = key("COPY", self._copy)
         cr.addWidget(self.r_copy)
         rl.addLayout(cr)
-        self.r_note = label("", "small", wrap=True)
+        self.r_note = Text("", 14, INK, INK_SHADOW, wrap=True, rich=True)
         rl.addWidget(self.r_note)
         self.result.hide()
         lay.addWidget(self.result)
         lay.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        self.close_btn = button("Close", "accent", self.accept)
+        self.close_btn = OctButton("DONE", "go", 17, 40, self.accept)
         self.close_btn.setEnabled(False)
-        row.addWidget(self.close_btn)
-        lay.addLayout(row)
+        self.buttons(self.close_btn, into=lay)
         return page
 
-    def _spin(self):
-        self.spin_i = (self.spin_i + 1) % len(SPIN)
-        for icon, _, _ in self.rows.values():
-            if icon.property("active"):
-                icon.setText(SPIN[self.spin_i])
+    def set_step_text(self, sid, text):
+        self.step_text[sid] = text
+        self.rows[sid][1].setText(text)
+
+    def _tick(self):
+        self.dots = (self.dots + 1) % 4
+        for sid, (icon, t, _) in self.rows.items():
+            if icon.state == "active":
+                t.setText(self.step_text[sid] + "." * self.dots)
 
     def on_step(self, sid, status, detail):
         if sid not in self.rows:
             return
         icon, t, d = self.rows[sid]
-        glyph, color = {"active": (SPIN[0], "#2f8cff"), "done": ("✓", "#3ddc97"),
-                        "failed": ("✕", "#ff6b7a"), "skipped": ("–", "#5b6476")}.get(status, ("○", "#5b6476"))
-        icon.setText(glyph)
-        icon.setProperty("active", status == "active")
-        icon.setStyleSheet(f"color: {color}; font-weight: 700;")
-        t.setStyleSheet("color: #5b6476;" if status == "skipped" else "")
+        icon.set_state(status if status in StepIcon.COLORS else "pending")
+        t.setText(self.step_text[sid])
+        t.set_color({"active": WHITE, "done": WHITE, "failed": BAD, "skipped": "#5d6b82"}.get(status, OPT_OFF))
         if detail:
             d.setText(detail)
             d.show()
@@ -602,21 +602,22 @@ class ResetDialog(Dialog):
         if self.restoring:
             e = self.restoring
             code, save_from = e.get("code"), Path(e["folder"]) / e["save"]
-            self.p_title.setText(f"Restoring Run {e['run']}…")
+            self.p_title.setText(f"Restoring Run {e['run']}...")
         else:
-            cfg["launch_after_reset"] = self.launch_cb.isChecked()
-            if self.radio_new.isChecked():
+            cfg["launch_after_reset"] = bool(self.launch_row.value())
+            if self.pick_new.isChecked():
                 cfg["options"] = self.options
                 code = rando.make_code(rando.new_seed(), self.options)
             else:
                 code = self.code_edit.text().strip()
             save_from = Path(cfg["template_save"])
-            self.p_title.setText(f"Starting Run {self._next_run()}…")
+            self.p_title.setText(f"Starting Run {self._next_run()}...")
+        self.say("Please wait. Don't close the launcher until this is done.")
         self.store.save()
         self.stack.setCurrentIndex(1)
         self.running = True
         self.main.busy = True
-        self.spinner.start()
+        self.ticker.start()
         self.task = Task(lambda step, line: runs.start_run(self.store, code=code, save_from=save_from,
                                                             restoring=self.restoring, step=step, log=line), self)
         self.task.step.connect(self.on_step)
@@ -628,10 +629,9 @@ class ResetDialog(Dialog):
     def _finish(self):
         self.running = False
         self.main.busy = False
-        self.spinner.stop()
-        for icon, _, _ in self.rows.values():
-            if icon.property("active"):
-                icon.setProperty("active", False)
+        self.ticker.stop()
+        for sid, (icon, t, _) in self.rows.items():
+            t.setText(self.step_text[sid])
         self.close_btn.setEnabled(True)
         self.close_btn.setFocus()
 
@@ -639,15 +639,15 @@ class ResetDialog(Dialog):
         self._finish()
         self.log.setVisible(bool(self.log.toPlainText().strip()))
         if self.restoring:
-            self.p_title.setText(f"Run {res['run']} is back")
+            self.p_title.setText(f"Run {res['run']} is back!")
             self.r_caption.setText("THIS RUN'S CODE")
             note = "Your partner can rebuild the same game from this code."
+            self.say("Its save and ROM are back in place.")
         else:
-            self.p_title.setText(f"Run {res['run']} is ready")
-            note = ("After they randomize with it, their ROM fingerprint should also be "
-                    f"<b>{res['fingerprint']}</b>. That proves you're playing the same game.<br>"
-                    "On the Soul Link tracker, press <b>↻ New run</b>.")
-        self.p_sub.setText("Good luck." if not self.restoring else "Its save and ROM are back in place.")
+            self.p_title.setText(f"Run {res['run']} is ready!")
+            note = (f"After they randomize with it, their ROM check should also say <b>{res['fingerprint']}</b>. "
+                    "That proves you're playing the same game.<br>On the Soul Link tracker, press <b>New run</b>.")
+            self.say("Good luck!")
         if res.get("code"):
             self.r_code.setText(res["code"])
             self.r_note.setText(note)
@@ -656,16 +656,16 @@ class ResetDialog(Dialog):
     def on_fail(self, err):
         self._finish()
         self.p_title.setText("The reset stopped")
-        icon_r = self.rows["randomize"][0].text()
-        untouched = icon_r != "✓"
+        untouched = self.rows["randomize"][0].state != "done"
         self.err_text.setText(err + ("\n\nNothing was changed: your current run is exactly as it was."
-                                     if untouched else "\n\nThe steps marked ✓ were done. Check Past runs."))
+                                     if untouched else "\n\nThe steps with a tick were done. Check Past runs."))
         self.err.show()
+        self.say("Something went wrong. The details are above.", warn=True)
 
     def _copy(self):
         QGuiApplication.clipboard().setText(self.r_code.text())
-        self.r_copy.setText("Copied ✓")
-        QTimer.singleShot(1500, lambda: self.r_copy.setText("Copy"))
+        self.r_copy.setText("COPIED")
+        QTimer.singleShot(1500, lambda: self.r_copy.setText("COPY"))
 
     def reject(self):
         if self.running:
@@ -698,8 +698,16 @@ def dev_screenshot(win, path, view):
         show(SettingsDialog(win))
     elif view == "options":
         show(OptionsDialog(win, rando.DEFAULT_OPTIONS))
+    elif view == "confirm":
+        d = Dialog(win, "Restore Run 2", width=500)
+        m = MessageBox(16)
+        m.say("Restore Run 2?\n\nRun 1 moves to Past runs first, so you can switch back to it later.\n\n"
+              "melonDS will be closed: save in game first if you want to keep recent progress.")
+        d.lay.addWidget(m)
+        d.buttons(key("CANCEL", d.reject), OctButton("RESTORE RUN 2", "stop", 16, 40, d.accept))
+        show(d)
     elif view == "setcode" and config.SANDBOX and os.environ.get("BB2SL_SHOT_CODE"):
-        d = SetCodeDialog(win)            # sandbox-only: type a code and press Check and save
+        d = SetCodeDialog(win)            # sandbox-only: type a code and press Check
         d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         d.show()
         d.edit.setText(os.environ["BB2SL_SHOT_CODE"])
@@ -724,6 +732,7 @@ def dev_screenshot(win, path, view):
         d = ResetDialog(win)
         d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         d.show()
+        d.launch_row.set(False)           # never open a melonDS window during a test
         d.task = None
         d.start()
         d.task.succeeded.connect(lambda _: QTimer.singleShot(600, lambda: snap(d)))

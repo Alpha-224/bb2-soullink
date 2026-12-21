@@ -35,7 +35,7 @@ python -m venv .venv
 .venv\Scripts\pythonw "BB2 Soul Link.pyw"
 ```
 
-Then open **Settings** and point the launcher at your ROM, start save, randomizer and melonDS. To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_shortcut.py`.
+Then open **OPTIONS** and point the launcher at your ROM, start save, randomizer and melonDS. To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_shortcut.py`.
 
 ## Credits
 
@@ -43,6 +43,7 @@ Then open **Settings** and point the launcher at your ROM, start save, randomize
 - [BB2 Randomizer](https://github.com/sidtharthj/boundless-black-randomiser) by sidtharthj (GPL-3.0). `bb2soullink/savefile.py` comes from its tracker.
 - [melonDS](https://melonds.kuribo64.net/) (GPL-3.0)
 - Pokémon sprites are downloaded when needed from [PokeAPI/sprites](https://github.com/PokeAPI/sprites). Species names come from [PokeAPI](https://pokeapi.co/).
+- The pixel font is [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by The Pixelify Sans Project Authors, under the SIL Open Font License (see `bb2soullink/fonts/OFL.txt`).
 
 ## Licence
 
