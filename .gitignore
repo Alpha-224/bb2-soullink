@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Your own game files and run data: never uploaded
+data/
+runs/
+*.nds
+*.sav
+*.dsv
+*.ml[0-9]
+
+# Machine-specific shortcut (tools/install_shortcut.py makes it)
+*.lnk
+
+# Build output
+build/
+dist/
+Releases/
