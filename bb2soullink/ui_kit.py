@@ -6,6 +6,7 @@ party panels, the notched command buttons and Options-menu rows."""
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -127,27 +128,35 @@ DIGITS = {
 GLYPHS.update(DIGITS)
 
 
-def _unit(p: QPainter, scale: float) -> float:
-    """A glyph pixel as close to `scale` as whole screen pixels allow, so it stays sharp."""
-    dpr = p.device().devicePixelRatioF() if p.device() else 1.0
-    return max(1, round(scale * dpr)) / dpr
+def _dpr(p: QPainter) -> float:
+    return p.device().devicePixelRatioF() if p.device() else 1.0
 
 
-def draw_glyph(p: QPainter, name: str, x: float, y: float, scale: float, color, shadow=None) -> float:
+def _unit(p: QPainter, scale: float, half: bool = False) -> float:
+    """A glyph pixel as close to `scale` as whole screen pixels allow, so it stays sharp.
+    `half` allows half pixels too: at 100% scaling, whole ones are a big jump."""
+    steps, dpr = 2 if half else 1, _dpr(p)
+    return max(1, round(scale * dpr * steps) / steps) / dpr
+
+
+def draw_glyph(p: QPainter, name: str, x: float, y: float, scale: float, color, shadow=None, half=False) -> float:
     """Draws a glyph with its top-left at (x, y); returns its width."""
-    u = _unit(p, scale)
-    rows = GLYPHS[name]
+    u, dpr = _unit(p, scale, half), _dpr(p)
+    size = math.ceil(u * dpr - 0.01) / dpr           # with half pixels, neighbours overlap to keep lines even
+    at = [math.floor(i * u * dpr + 0.51) / dpr for i in range(16)]
+    rows, t = GLYPHS[name], p.deviceTransform()      # a widget can start halfway through a screen pixel
+    x, y = (round(x * dpr + t.dx()) - t.dx()) / dpr, (round(y * dpr + t.dy()) - t.dy()) / dpr
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     p.setPen(Qt.PenStyle.NoPen)
-    for col, off in ((shadow, u), (color, 0)):
+    for col, off in ((shadow, math.floor(u * dpr + 0.01) / dpr), (color, 0)):
         if col is None:
             continue
         p.setBrush(QColor(col))
         for r, row in enumerate(rows):
             for c, ch in enumerate(row):
                 if ch == "#":
-                    p.drawRect(QRectF(x + c * u + off, y + r * u + off, u, u))
+                    p.drawRect(QRectF(x + at[c] + off, y + at[r] + off, size, size))
     p.restore()
     return len(rows[0]) * u
 
@@ -163,21 +172,21 @@ def shadow_text(p: QPainter, rect, flags: int, text: str, color, shadow=SHADOW, 
 
 def num_text(p: QPainter, rect, flags: int, text: str, color, shadow=SHADOW, scale: float = 1.5) -> float:
     """shadow_text for a line with numbers in it, using DIGITS. Returns how wide it came out."""
-    u, fm = _unit(p, scale), p.fontMetrics()
+    u, fm, dpr = _unit(p, scale, True), p.fontMetrics(), _dpr(p)
     runs = re.findall(r"[0-9%–+/]|[^0-9%–+/]+", text)
-    widths = [(len(DIGITS[r][0]) + 1) * u if r in DIGITS else fm.horizontalAdvance(r) for r in runs]
-    total = sum(widths) - (u if runs and runs[-1] in DIGITS else 0)
+    gap = math.ceil(u * dpr - 0.01) / dpr
+    widths = [(len(DIGITS[r][0]) - 1) * u + 2 * gap if r in DIGITS else fm.horizontalAdvance(r) for r in runs]
+    total = sum(widths) - (gap if runs and runs[-1] in DIGITS else 0)
     x = float(rect.x())
     if flags & Qt.AlignmentFlag.AlignRight.value:
         x += rect.width() - total
     elif flags & Qt.AlignmentFlag.AlignHCenter.value:
         x += (rect.width() - total) / 2
     base = rect.y() + (rect.height() - fm.height()) / 2 + fm.ascent()
-    dpr = p.device().devicePixelRatioF()
     top = round((base - 7 * u) * dpr) / dpr
     for r, w in zip(runs, widths):
         if r in DIGITS:
-            draw_glyph(p, r, round(x * dpr) / dpr, top, scale, color, shadow)
+            draw_glyph(p, r, round(x * dpr) / dpr, top, scale, color, shadow, True)
         else:
             shadow_text(p, QRect(round(x), rect.y(), int(w) + 4, rect.height()), ALIGN_LEFT, r, color, shadow)
         x += w
@@ -189,8 +198,10 @@ def draw_hp_bar(p: QPainter, x: int, y: int, right: int, frac: float) -> None:
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     p.fillRect(QRect(x, y - 1, 19, 9), QColor("#1b2840"))
-    draw_glyph(p, "H", x + 3, y, 1.25, "#f8e048")
-    draw_glyph(p, "P", x + 9.5, y, 1.25, "#f8e048")
+    u, dpr = _unit(p, 1.25), _dpr(p)
+    tx, ty = (round(v * dpr) / dpr for v in (x + (19 - 7 * u) / 2, y + (7 - 5 * u) / 2))
+    draw_glyph(p, "H", tx, ty, 1.25, "#f8e048")
+    draw_glyph(p, "P", tx + 4 * u, ty, 1.25, "#f8e048")
     bar = QRect(x + 23, y, max(10, right - x - 23), 7)
     p.fillRect(bar, QColor(SHADOW))
     inner = bar.adjusted(1, 1, -1, -1)
