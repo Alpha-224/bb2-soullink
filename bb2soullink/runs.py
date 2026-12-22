@@ -98,6 +98,20 @@ class RunError(Exception):
     pass
 
 
+def is_first(store) -> bool:
+    """Nothing has been played with this launcher yet: no ROM, no save, no history."""
+    st, rom = store.state, store.path("play_rom")
+    return not (st["history"] or st.get("started") or st.get("code") or rom.exists()
+                or melon.save_path(store.path("melonds_exe"), rom).exists())
+
+
+def next_run(store) -> int:
+    st = store.state
+    if is_first(store):
+        return st["run"]
+    return max([h["run"] for h in st["history"]] + [st["run"]]) + 1
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -141,6 +155,7 @@ def start_run(store, *, code: str, save_from, restoring: dict | None = None,
     step, log = _safe(step), _safe(log)
     base, rom = store.path("base_rom"), store.path("play_rom")
     rando_exe, melon_exe, runs_dir = store.path("randomizer_exe"), store.path("melonds_exe"), store.path("runs_dir")
+    number = next_run(store)        # decided now: archiving the old run changes the answer
     save_from = Path(save_from)
     archived_rom = Path(restoring["folder"]) / rom.name if restoring and restoring.get("has_rom") else None
 
@@ -149,9 +164,10 @@ def start_run(store, *, code: str, save_from, restoring: dict | None = None,
         if archived_rom and label in ("Randomizer", "Base ROM"):
             continue
         if not p.exists():
-            raise RunError(f"{label} not found:\n{p}\nFix it in Settings.")
+            raise RunError(f"{label} not found:\n{p}\nFix it in OPTIONS.")
 
     # 1. new ROM into a temp file next to the real one (same drive => instant swap)
+    rom.parent.mkdir(parents=True, exist_ok=True)
     tmp = rom.with_name(rom.stem + ".new" + rom.suffix)
     step("randomize", "active")
     if archived_rom:
@@ -240,7 +256,7 @@ def start_run(store, *, code: str, save_from, restoring: dict | None = None,
         _discard_restored(Path(restoring["folder"]), runs_dir, rom, sav)
         st["run"], st["started"] = restoring["run"], restoring.get("started") or _now()
     else:
-        st["run"] = max([h["run"] for h in st["history"]] + [st["run"]]) + 1
+        st["run"] = number
         st["started"] = _now()
     st["code"], st["fingerprint"] = result.get("code"), result.get("fingerprint")
     stat = rom.stat()

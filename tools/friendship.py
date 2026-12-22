@@ -73,4 +73,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (SystemExit, config.ConfigError) as e:
+        if not getattr(sys, "frozen", False):
+            raise
+        input(f"{e}\nPress Enter to close.")      # packaged: its own window would vanish with the message

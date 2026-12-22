@@ -12,6 +12,8 @@ import subprocess
 import zlib
 from pathlib import Path
 
+from . import procs
+
 # Mirrors the randomizer GUI (bb2rando/gui.py, v1.7.0): key, label, hint.
 TOGGLES = [
     ("wild", "Wild encounters", "random Pokémon on every route (levels kept)"),
@@ -39,6 +41,7 @@ DEFAULT_OPTIONS.update(power=0, catch_min=0, trainer_level=0, force_evolve=0)
 _FLAG_ORDER = ("wild", "starters", "starters_any", "trainers", "abilities", "tm_moves", "tm_compat")
 CODE_RE = re.compile(r"\s*BB2R(\d+)-(\d+)-([0-9A-Fa-f]+)(?:-([0-9A-Fa-f]{8}))?\s*")
 CODE_VERSION = 7  # BB2R7 = randomizer v1.7.0
+BASE_CRC = "52C01A46"  # Boundless Black 2 v1.0.8, the only ROM randomizer v1.7.0 is made for
 
 
 def flags_of(o: dict) -> int:
@@ -111,9 +114,9 @@ def run(exe, base_rom, out_rom, code: str, on_line=lambda s: None) -> dict:
     progress lines to on_line. Returns {"code", "fingerprint"}."""
     args = [str(exe), "--cli", str(base_rom), str(out_rom), "--code", code]
     try:
-        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             encoding="utf-8", errors="replace", bufsize=1,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        p = procs.popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                        encoding="utf-8", errors="replace", bufsize=1,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         raise RandomizerError(f"Couldn't start the randomizer: {e}") from e
     result, tail = {}, []

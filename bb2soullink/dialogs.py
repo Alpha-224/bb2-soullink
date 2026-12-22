@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit,
                                QPlainTextEdit, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import __version__, config, melon, rando, runs
+from . import __version__, config, melon, procs, rando, runs
 from .ui_kit import (BAD, BAD_INK, CODE_BLUE, INK, INK_SHADOW, LABEL_BLUE, OK, OPT_LABEL, OPT_OFF, PALE, SOFT, WARN,
                      WHITE, Bar, ChoiceRow, CycleRow, HoverTips, MessageBox, OctButton, PickPanel, StepIcon, Tab,
                      Task, Text, ValueRow, box, dark_titlebar, key, paint_backdrop, panel, pfont)
@@ -156,6 +158,8 @@ class SettingsDialog(Dialog):
         self.main, self.store = main, main.store
         cfg = self.store.config
         self.bar.add(Text(f"v{__version__}", 14, PALE))
+        if config.FROZEN:
+            self.bar.add(key("CHECK FOR UPDATES", self.check_updates))
         self.section("FILES")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -193,8 +197,34 @@ class SettingsDialog(Dialog):
         self.tab = ChoiceRow("TAB SWITCHES TURBO ON/OFF", ON_OFF, bool(cfg["tab_toggle"]))
         self.tips.watch(self.tab, "Tap Tab to switch turbo on and off, besides holding the turbo key. "
                                   "Only if Tab isn't already used in melonDS.")
-        self.lay.addWidget(panel([self.scale, self.tab]))
-        self.buttons(key("CANCEL", self.reject), OctButton("SAVE", "go", 17, 40, self.save))
+        walker = ValueRow("FRIENDSHIP WALKER", widget=key("START", self.start_walker))
+        self.tips.watch(walker, "Walks up and down in melonDS with turbo held, even while you use other windows. "
+                                "Close its window to stop.")
+        self.lay.addWidget(panel([self.scale, self.tab, walker]))
+        self.buttons(key("CANCEL", self.reject), OctButton("SAVE", "go", 17, 40, self.save),
+                     left=[key("SETUP", self.open_setup, "Download melonDS and the randomizer, or bring over "
+                                                         "another copy's runs")])
+
+    def open_setup(self):
+        """Setup saves as it goes, so this screen's own unsaved edits are dropped."""
+        self.reject()
+        QTimer.singleShot(0, self.main.open_setup)
+
+    def check_updates(self):
+        self.say("Checking for updates...")
+        self.main.check_updates(self.say)
+
+    def start_walker(self):
+        if not melon.running(self.store.path("melonds_exe")):
+            return self.say("Start melonDS and load your game first.", warn=True)
+        if config.FROZEN:
+            args = [str(config.ROOT / "Friendship Walker.exe")]
+        else:
+            args = [str(Path(sys.executable).with_name("python.exe")), str(config.ROOT / "tools" / "friendship.py")]
+        try:
+            procs.popen(args, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        except OSError as e:
+            self.say(f"The walker couldn't start: {e}", warn=True)
 
     def _check(self, k):
         p = Path(self.edits[k].text().strip())
@@ -326,7 +356,9 @@ class SetCodeDialog(Dialog):
 
 class ResetDialog(Dialog):
     def __init__(self, main, restoring: dict | None = None):
-        title = f"Restore Run {restoring['run']}" if restoring else "Reset run"
+        self.first = not restoring and runs.is_first(main.store)
+        title = (f"Restore Run {restoring['run']}" if restoring else
+                 f"Start run {main.store.state['run']}" if self.first else "Reset run")
         super().__init__(main, title, "", width=660)
         self.main, self.store, self.restoring = main, main.store, restoring
         self.running = False
@@ -345,8 +377,9 @@ class ResetDialog(Dialog):
             self.stack.setCurrentIndex(1)
             QTimer.singleShot(150, self.start)
         else:
-            self.say(f"Run {self.store.state['run']} ends here. Run {self._next_run()} starts from the Bianca "
-                     "save with a freshly randomized ROM.")
+            start = "starts from the Bianca save with a freshly randomized ROM."
+            self.say(f"Your first run {start}" if self.first else
+                     f"Run {self.store.state['run']} ends here. Run {runs.next_run(self.store)} {start}")
             self._update_plan()
             base = Path(self.store.config["base_rom"])
             if base.exists():
@@ -409,7 +442,8 @@ class ResetDialog(Dialog):
         self.launch_row.changed.connect(lambda _: self._update_plan())
         lay.addWidget(panel([self.launch_row]))
         lay.addStretch(1)
-        self.go = OctButton("RESET RUN", "stop", 17, 40, self.start)
+        self.go = (OctButton(f"START RUN {self.store.state['run']}", "go", 17, 40, self.start) if self.first else
+                   OctButton("RESET RUN", "stop", 17, 40, self.start))
         self.buttons(key("CANCEL", self.reject), self.go, into=lay)
         return page
 
@@ -419,10 +453,6 @@ class ResetDialog(Dialog):
         else:
             self.code_edit.setFocus()
         self._update_plan()
-
-    def _next_run(self):
-        st = self.store.state
-        return max([h["run"] for h in st["history"]] + [st["run"]]) + 1
 
     def _got_base_crc(self, crc):
         self.base_crc = crc
@@ -475,13 +505,17 @@ class ResetDialog(Dialog):
         self.plan.setText(self._plan_html())
         self._fit_plan()
 
-    def _fit_plan(self):
+    @staticmethod
+    def _fit(label):
         # a wrapped rich-text label's height doesn't reach the window through the page stack, and
         # Qt's own estimate for it runs a few pixels short at 125% scaling: pin it, with a line spare
         # (before the first layout its width isn't known yet: assume a little narrower)
-        w = self.plan.width() if self.plan.isVisible() else 560
-        self.plan.setMinimumHeight(0)       # QLabel's estimate includes its current minimum
-        self.plan.setMinimumHeight(self.plan.heightForWidth(max(w, 300)) + self.plan.fontMetrics().lineSpacing())
+        w = label.width() if label.isVisible() else 560
+        label.setMinimumHeight(0)           # QLabel's estimate includes its current minimum
+        label.setMinimumHeight(label.heightForWidth(max(w, 300)) + label.fontMetrics().lineSpacing())
+
+    def _fit_plan(self):
+        self._fit(self.plan)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -611,7 +645,7 @@ class ResetDialog(Dialog):
             else:
                 code = self.code_edit.text().strip()
             save_from = Path(cfg["template_save"])
-            self.p_title.setText(f"Starting Run {self._next_run()}...")
+            self.p_title.setText(f"Starting Run {runs.next_run(self.store)}...")
         self.say("Please wait. Don't close the launcher until this is done.")
         self.store.save()
         self.stack.setCurrentIndex(1)
@@ -652,6 +686,7 @@ class ResetDialog(Dialog):
             self.r_code.setText(res["code"])
             self.r_note.setText(note)
             self.result.show()
+            QTimer.singleShot(0, lambda: self._fit(self.r_note))
 
     def on_fail(self, err):
         self._finish()
@@ -694,6 +729,28 @@ def dev_screenshot(win, path, view):
 
     if view == "main":
         snap(win)
+    elif view == "setup":
+        from .setup import SetupDialog
+        show(SetupDialog(win))
+    elif view == "update" and config.SANDBOX:       # sandbox-only: check for an update and download it
+        win.check_updates(lambda text, warn=False: (Path(path).with_suffix(".txt").write_text(text, encoding="utf-8"),
+                                                    QTimer.singleShot(300, lambda: snap(win))))
+    elif view == "update-now" and config.SANDBOX:   # sandbox-only: ...and press UPDATE (it quits by itself)
+        win.check_updates(lambda text, warn=False: win.update_now() if win.updater.version else snap(win))
+    elif view == "firstrun" and config.SANDBOX:     # sandbox-only: setup with the real downloads
+        from .setup import SetupDialog
+        d = SetupDialog(win)
+        d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        d.show()
+        d.download("melonds_exe")
+        d.download("randomizer_exe")
+        if os.environ.get("BB2SL_SHOT_ROM"):
+            d.use_rom(Path(os.environ["BB2SL_SHOT_ROM"]))
+        if os.environ.get("BB2SL_SHOT_SAVE"):
+            d.use_save(Path(os.environ["BB2SL_SHOT_SAVE"]))
+        wait = QTimer(d, interval=300)
+        wait.timeout.connect(lambda: d.jobs or (wait.stop(), d.store.save(), QTimer.singleShot(300, lambda: snap(d))))
+        wait.start()
     elif view == "settings":
         show(SettingsDialog(win))
     elif view == "options":

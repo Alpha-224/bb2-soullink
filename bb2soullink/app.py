@@ -11,7 +11,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
-from . import config, melon, rando, runs, winshell
+from . import config, melon, rando, runs, updates, winshell
 from .ui_kit import (ALIGN_LEFT, ALIGN_RIGHT, EMPTY, EMPTY_EDGE, FAINT_BOTTOM, FAINT_TOP, FEMALE, HP_GREEN, HP_RED,
                      HP_TRACK, HP_YELLOW, ICON_FILE, INK, INK_SHADOW, LABEL_BLUE, MALE, SHADOW, SLOT_BOTTOM, SLOT_EDGE,
                      SLOT_TOP, SOFT, WHITE, Backdrop, Badges, Bar, ChoiceRow, HoverTips, MessageBox, OctButton, RunTag,
@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):
         self._save_sig = None             # (path, mtime) of the save last summarised
         self._fp_job = None
         self.summary = None
+        self.updater = updates.Updater()
         self._flash_text, self._hover_text, self._idle = "", "", ("", False)
         self.sprites = Sprites(store.sprite_dir, self)
         self.tips = HoverTips(self._hovered, self)
@@ -238,6 +239,9 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         bar = Bar("SOUL LINK", logo=logo_pixmap(30, self.devicePixelRatioF()), sub="Boundless Black 2")
+        self.update_btn = key("UPDATE", self.update_now)
+        self.update_btn.hide()
+        bar.add(self.update_btn)
         self.run_tag = RunTag()
         bar.add(self.run_tag)
         bar.add(key("OPTIONS", self.open_settings))
@@ -260,6 +264,8 @@ class MainWindow(QMainWindow):
         self.poll = QTimer(self, interval=1500, timeout=self.refresh_live)
         self.poll.start()
         self.refresh_all()
+        if config.FROZEN:
+            QTimer.singleShot(3000, self.check_updates)
 
     # ---------- layout ----------
 
@@ -353,10 +359,9 @@ class MainWindow(QMainWindow):
         v.addWidget(panel([self.mode, self.turbo, self.turbo_key]))
         v.addSpacing(16)
         self.reset_btn = OctButton("RESET RUN", "stop", 19, 46, self.open_reset)
-        self.tips.watch(self.reset_btn, "Start again from the Bianca save with a freshly randomized ROM.")
         v.addWidget(self.reset_btn)
         v.addSpacing(7)
-        self.after = Text("Your current save moves to Past runs.", 14, SOFT, wrap=True,
+        self.after = Text("", 14, SOFT, wrap=True,
                           align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         v.addWidget(self.after)
         v.addStretch(1)
@@ -394,11 +399,18 @@ class MainWindow(QMainWindow):
         code = st.get("code")
         self.code.setText(code or "")
         self.copy_btn.setVisible(bool(code))
+        first = runs.is_first(self.store)
         self.setcode_btn.setText("EDIT" if code else "SET")
-        self.code_hint.setVisible(not code)
+        self.setcode_btn.setVisible(not first)
+        self.code.setPlaceholderText("made with your first run" if first else "unknown")
+        self.code_hint.setVisible(not code and not first)
         self.mode.set(cfg["speed_mode"])
         self.turbo.set(cfg["turbo"])
         self.tips.watch(self.mode, self._mode_text())
+        self.reset_btn.setText(f"START RUN {st['run']}" if first else "RESET RUN")
+        self.tips.watch(self.reset_btn, "Make your first game from the Bianca save and a freshly randomized ROM."
+                        if first else "Start again from the Bianca save with a freshly randomized ROM.")
+        self.after.setText("Makes your randomized game." if first else "Your current save moves to Past runs.")
         self._refresh_history()
         self.refresh_live(force=True)
         self._check_fingerprint()
@@ -436,15 +448,25 @@ class MainWindow(QMainWindow):
             self._show_summary()
         if force or not hasattr(self, "_tpl_problem"):
             self._tpl_problem = runs.template_problem(self.store.path("template_save"))
-            self.reset_btn.setEnabled(self._tpl_problem is None)
+            self._missing = self.store.missing()
+            self.reset_btn.setEnabled(self._tpl_problem is None and not self._missing)
         self._idle = self._idle_message(running, exe, sav)
         self._show_message()
 
     def _idle_message(self, running, exe, sav):
+        if self._missing:
+            names = {"melonds_exe": "melonDS", "randomizer_exe": "the BB2 Randomizer", "base_rom": "your base ROM",
+                     "template_save": "the Bianca save"}
+            return ("Not found yet: " + ", ".join(names[k] for k in self._missing)
+                    + ". Open OPTIONS, then SETUP."), True
         if self._tpl_problem:
             return f"The Bianca save can't be used: {self._tpl_problem}. Fix it in OPTIONS.", True
         if running and melon.pending_profile(exe, self.store.config):
             return "melonDS is running. Your new settings apply the next time it starts.", False
+        if self.updater.version and not running:
+            return f"Version {self.updater.version} is ready. Press UPDATE to restart into it.", False
+        if runs.is_first(self.store):
+            return f"Ready for your first run! Press {self.reset_btn.text()}.", False
         if not self.summary:
             if sav.exists():
                 return "The save couldn't be read (melonDS may be writing it).", False
@@ -532,7 +554,7 @@ class MainWindow(QMainWindow):
         try:
             stat = rom.stat()
         except OSError:
-            self.fp.setText("ROM missing")
+            self.fp.setText("no ROM yet" if runs.is_first(self.store) else "ROM missing")
             return
         k = [stat.st_size, stat.st_mtime_ns]
         if st.get("fingerprint_key") == k and st.get("fingerprint"):
@@ -591,6 +613,8 @@ class MainWindow(QMainWindow):
             if not melon.bring_to_front(procs[0].pid):
                 self.flash("melonDS is running but its window couldn't be brought to the front.")
             return
+        if exe.exists() and runs.is_first(self.store):
+            return self.flash(f"There's no game to play yet. Press {self.reset_btn.text()} to make one.")
         for what, p in (("melonDS", exe), ("The game ROM", rom)):
             if not p.exists():
                 return self.warn(f"{what} wasn't found", f"{p}\n\nFix it in OPTIONS.")
@@ -628,6 +652,39 @@ class MainWindow(QMainWindow):
                 self._apply_profile()
             self.refresh_all()
 
+    def open_setup(self):
+        from .setup import SetupDialog
+        SetupDialog(self).exec()
+        self._save_sig = None
+        self.refresh_all()
+
+    def check_updates(self, report=lambda text, warn=False: None):
+        """Looks for a new version and downloads it, without getting in the way.
+        report: told how it went (used by OPTIONS; the check at startup stays quiet)."""
+        def done(version):
+            if version:
+                self.update_btn.setText(f"UPDATE TO {version}")
+                self.update_btn.show()
+                self.refresh_live()
+                report(f"Version {version} is downloaded. Close OPTIONS and press UPDATE to restart into it.")
+            else:
+                report("You have the newest version.")
+        self.run_task(lambda step, line: self.updater.check(), done,
+                      lambda e: report(f"Couldn't check for updates: {e}", True))
+
+    def update_now(self):
+        if self.busy:
+            return
+        others = updates.others_running()
+        if melon.running(self.store.path("melonds_exe")) or others:
+            what = "melonDS" if not others or "melonds.exe" in [n.lower() for n in others] else others[0]
+            return self.flash(f"Save in game and close {what} first, then press UPDATE again.")
+        try:
+            self.updater.restart_into_it()
+        except Exception as e:      # the updater reports every problem as a plain exception
+            return self.flash(f"The update couldn't start: {e}")
+        QApplication.instance().quit()
+
     def open_set_code(self):
         from .dialogs import SetCodeDialog
         if SetCodeDialog(self).exec():
@@ -656,10 +713,9 @@ class MainWindow(QMainWindow):
             self._identity_set = True
             pyw = config.ROOT / ".venv" / "Scripts" / "pythonw.exe"
             exe = pyw if pyw.exists() else Path(sys.executable)
+            command = f'"{exe}"' if config.FROZEN else f'"{exe}" "{config.ROOT / "BB2 Soul Link.pyw"}"'
             try:   # lets a pin made from the running window relaunch the launcher, with its icon
-                winshell.set_window_identity(int(self.winId()),
-                                             f'"{exe}" "{config.ROOT / "BB2 Soul Link.pyw"}"',
-                                             "BB2 Soul Link", f"{ICON_FILE},0")
+                winshell.set_window_identity(int(self.winId()), command, "BB2 Soul Link", f"{ICON_FILE},0")
             except OSError:
                 pass
 
@@ -689,4 +745,6 @@ def main():
     if shot:   # dev aid: BB2SL_SHOT=out.png [BB2SL_SHOT_VIEW=main|settings|options|reset|progress|...]
         from .dialogs import dev_screenshot
         QTimer.singleShot(2500, lambda: dev_screenshot(win, shot, os.environ.get("BB2SL_SHOT_VIEW", "main")))
+    elif store.is_new:
+        QTimer.singleShot(200, win.open_setup)
     sys.exit(app.exec())

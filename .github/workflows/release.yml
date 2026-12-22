@@ -1,0 +1,55 @@
+# Builds the installer and portable zip, and tries both on a clean Windows machine.
+# Pushing a tag like v1.2.0 also puts them on a draft release, to be checked and published by hand.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the build tools
+        run: |
+          pip install -r requirements.txt -r packaging/requirements.txt
+          dotnet tool install -g vpk --version 1.2.161
+      - name: Read the version, and check it against the tag
+        id: version
+        shell: bash
+        run: |
+          v=$(python -c "import bb2soullink; print(bb2soullink.__version__)")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "The tag is $GITHUB_REF_NAME but bb2soullink/__init__.py says $v"; exit 1
+          fi
+      - name: Build
+        run: python packaging/build.py --previous
+      - name: Try the installer and the portable version
+        shell: pwsh
+        run: ./packaging/smoke_test.ps1 -Releases Releases -Version ${{ steps.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
+        with:
+          name: release-files
+          path: Releases
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
+        run: >
+          vpk upload github --repoUrl https://github.com/${{ github.repository }}
+          --token ${{ secrets.GITHUB_TOKEN }} --tag ${{ github.ref_name }}
+          --targetCommitish ${{ github.sha }}
+          --releaseName "BB2 Soul Link ${{ steps.version.outputs.version }}"

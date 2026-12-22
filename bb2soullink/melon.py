@@ -15,6 +15,8 @@ from pathlib import Path
 
 import psutil
 
+from . import procs
+
 QT_KEY_TAB = 0x01000001          # Qt::Key_Tab, as melonDS stores key binds
 TURBO_CHOICES = [("4", "4×"), ("6", "6×"), ("8", "8×"), ("10", "10×"), ("max", "Max")]
 HD_SCALES = [2, 3, 4, 6, 8, 10]
@@ -104,6 +106,22 @@ def toml_set(path, values: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
     os.replace(tmp, path)
+
+
+# melonDS starts with no keys bound at all, so a copy the launcher downloaded gets these.
+DEFAULT_KEYS = {"Up": 0x01000013, "Down": 0x01000015, "Left": 0x01000012, "Right": 0x01000014,
+                "A": ord("X"), "B": ord("Z"), "X": ord("S"), "Y": ord("A"), "L": ord("Q"), "R": ord("W"),
+                "Start": 0x01000004, "Select": 0x01000003, "HK_FastForward": ord(" ")}
+DEFAULT_KEYS_TEXT = ("Arrows move, X is A, Z is B, S is X, A is Y, Q and W are L and R, Enter is Start, "
+                     "Backspace is Select, and holding Space is turbo.")
+
+
+def set_default_keys(exe) -> bool:
+    """Bind keys in a brand new melonDS. One that has been used keeps its own."""
+    if config_path(exe).exists():
+        return False
+    toml_set(config_path(exe), {("Instance0.Keyboard", k): v for k, v in DEFAULT_KEYS.items()})
+    return True
 
 
 def profile_values(cfg: dict, current: dict) -> dict:
@@ -225,8 +243,7 @@ def close(procs, timeout: float = 10.0) -> str:
 
 def launch(exe, rom) -> int:
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    p = subprocess.Popen([str(exe), str(rom)], cwd=str(Path(exe).parent), creationflags=flags,
-                         close_fds=True)
+    p = procs.popen([str(exe), str(rom)], cwd=str(Path(exe).parent), creationflags=flags, close_fds=True)
     return p.pid
 
 

@@ -11,19 +11,29 @@ Resetting a Soul Link run normally means deleting your save, copying in a fresh 
 - **Share codes.** Copy yours for your partner. A partner's code is checked against your base ROM before anything is built.
 - **Current run at a glance:** your party with sprites, play time and badges.
 - **Speed and HD graphics profiles** with a turbo limit of 4×, 6×, 8×, 10× or Max. These are written to melonDS's settings while it's closed. Speed mode uses the software renderer and JIT, which measured about 1.5× faster than OpenGL in fast-forward.
-- **Friendship walker** (`Friendship Walker.cmd`). Walks your character up and down in melonDS while it's in the background, holding fast-forward. Your other windows never receive the keys.
+- **Friendship walker** (under OPTIONS). Walks your character up and down in melonDS while it's in the background, holding fast-forward. Your other windows never receive the keys.
 
-## Status
+## Download
 
-An installer with automatic updates is on the way. Until then, run it from source as shown below.
+From the [latest release](https://github.com/Alpha-224/bb2-soullink/releases/latest), take one of these:
+
+- **`BB2SoulLink-win-Setup.exe`** installs it, with a Start menu and desktop shortcut. It doesn't need administrator rights.
+- **`BB2SoulLink-win-Portable.zip`** runs from any folder. Unzip it and open `BB2 Soul Link.exe`.
+
+Windows may say "Windows protected your PC", because the app isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
+
+The first time it opens, a setup screen downloads melonDS and the randomizer for you and asks for your ROM and start save. If you're already in a run, pick the melonDS and the ROM you're playing there, and the launcher carries on from your save.
+
+**Updates** download by themselves and are put in place the next time you open the launcher, or when you press UPDATE. It never updates while melonDS is open.
+
+**Your runs and settings** are kept apart from the program: in `%LOCALAPPDATA%\BB2 Soul Link Data` if you installed it, or in the `data` folder beside the portable version. Updating or uninstalling doesn't touch them.
 
 ## What you need
 
 - Windows 10 or 11
 - Your own **Boundless Black 2 v1.0.8** ROM (CRC32 `52C01A46`). No ROMs are included in this project or ever uploaded.
-- [BB2 Randomizer](https://github.com/sidtharthj/boundless-black-randomiser/releases) v1.7.0
-- [melonDS](https://melonds.kuribo64.net/) 1.1
 - A save made before you choose your starter. Every run starts from it.
+- [melonDS](https://melonds.kuribo64.net/) 1.1 and [BB2 Randomizer](https://github.com/sidtharthj/boundless-black-randomiser/releases) v1.7.0. The setup screen can download both.
 
 ## Running from source
 
@@ -35,7 +45,15 @@ python -m venv .venv
 .venv\Scripts\pythonw "BB2 Soul Link.pyw"
 ```
 
-Then open **OPTIONS** and point the launcher at your ROM, start save, randomizer and melonDS. To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_shortcut.py`.
+To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_shortcut.py`.
+
+## Making a release
+
+1. Raise `__version__` in `bb2soullink/__init__.py` and describe the changes in `packaging/notes/<version>.md`.
+2. Commit, then push a tag with the same number, such as `v1.1.0`.
+3. GitHub builds it, tries the installer and the portable zip on a clean Windows machine, and makes a draft release. Publishing the draft is what sends the update to everyone.
+
+To build it on your own PC, see `packaging/build.py`.
 
 ## Credits
 
