@@ -31,6 +31,8 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
             echo "The tag is $GITHUB_REF_NAME but bb2soullink/__init__.py says $v"; exit 1
           fi
+      - name: Run the tests
+        run: python -m unittest discover -s tests -t .
       - name: Build
         run: python packaging/build.py --previous
       - name: Try the installer and the portable version

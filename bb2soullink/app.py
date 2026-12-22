@@ -12,11 +12,12 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, Q
                                QMessageBox, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from . import config, melon, rando, runs, updates, winshell
-from .ui_kit import (ALIGN_LEFT, ALIGN_RIGHT, EMPTY, EMPTY_EDGE, FAINT_BOTTOM, FAINT_TOP, FEMALE, HP_GREEN, HP_RED,
-                     HP_TRACK, HP_YELLOW, ICON_FILE, INK, INK_SHADOW, LABEL_BLUE, MALE, SHADOW, SLOT_BOTTOM, SLOT_EDGE,
-                     SLOT_TOP, SOFT, WHITE, Backdrop, Badges, Bar, ChoiceRow, HoverTips, MessageBox, OctButton, RunTag,
-                     Tab, Task, Text, ValueRow, app_icon, box, dark_titlebar, draw_glyph, fmt_span, fmt_time, key,
-                     load_fonts, logo_pixmap, panel, pfont, set_placeholder_color, shadow_text, slant_poly, stylesheet)
+from .dock import BattleDock
+from .ui_kit import (ALIGN_LEFT, ALIGN_RIGHT, EMPTY, EMPTY_EDGE, FAINT_BOTTOM, FAINT_TOP, FEMALE, ICON_FILE, INK,
+                     INK_SHADOW, LABEL_BLUE, MALE, SHADOW, SLOT_BOTTOM, SLOT_EDGE, SLOT_TOP, SOFT, WHITE, Backdrop,
+                     Badges, Bar, ChoiceRow, HoverTips, MessageBox, OctButton, RunTag, Tab, Task, Text, ValueRow,
+                     app_icon, box, dark_titlebar, draw_glyph, draw_hp_bar, fmt_span, fmt_time, key, load_fonts,
+                     logo_pixmap, panel, pfont, set_placeholder_color, shadow_text, slant_poly, stylesheet)
 
 SPRITE_URL = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/{}.png"
 
@@ -161,22 +162,7 @@ class PartySlot(QWidget):
             draw_glyph(p, "female" if female else "male", tx + fm.horizontalAdvance(name) + 5, 7, 1.6,
                        FEMALE if female else MALE, SHADOW)
 
-        # the HP tag and bar
-        y = 27
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        p.fillRect(QRect(tx, y - 1, 19, 9), QColor("#1b2840"))
-        draw_glyph(p, "H", tx + 3, y, 1.25, "#f8e048")
-        draw_glyph(p, "P", tx + 9.5, y, 1.25, "#f8e048")
-        bx = tx + 23
-        bar = QRect(bx, y, max(10, right - bx), 7)
-        p.fillRect(bar, QColor(SHADOW))
-        inner = bar.adjusted(1, 1, -1, -1)
-        p.fillRect(inner, QColor(HP_TRACK))
-        frac = (hp / hp_max) if hp_max else 1.0
-        if frac > 0:
-            col = HP_GREEN if frac > 0.5 else HP_YELLOW if frac > 0.2 else HP_RED
-            p.fillRect(QRect(inner.x(), inner.y(), max(1, round(inner.width() * frac)), inner.height()), QColor(col))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        draw_hp_bar(p, tx, 27, right, (hp / hp_max) if hp_max else 1.0)
 
         # level and HP numbers
         p.setFont(pfont(14))
@@ -260,6 +246,9 @@ class MainWindow(QMainWindow):
         foot.addWidget(self.msg)
         outer.addLayout(foot)
 
+        self._panel_problem = ""
+        self.dock = BattleDock(lambda: store.path("melonds_exe"), lambda: store.path("play_rom"), self.run_task, self)
+        self.dock.problem.connect(self._on_panel_problem)
         self._flash_timer = QTimer(self, singleShot=True, timeout=self._end_flash)
         self.poll = QTimer(self, interval=1500, timeout=self.refresh_live)
         self.poll.start()
@@ -354,9 +343,13 @@ class MainWindow(QMainWindow):
         self.turbo = ChoiceRow("TURBO", [(k, t.upper()) for k, t in melon.TURBO_CHOICES], cfg["turbo"])
         self.turbo.changed.connect(lambda k: self.set_cfg("turbo", k))
         self.turbo_key = ValueRow("TURBO KEY")
+        self.panel_row = ChoiceRow("BATTLE PANEL", [(True, "ON"), (False, "OFF")], cfg["battle_panel"])
+        self.panel_row.changed.connect(lambda k: self.set_cfg("battle_panel", k))
         self.tips.watch(self.turbo, "The fastest melonDS may run while turbo is on.")
         self.tips.watch(self.turbo_key, "Set in melonDS under Config, Input and hotkeys.")
-        v.addWidget(panel([self.mode, self.turbo, self.turbo_key]))
+        self.tips.watch(self.panel_row, "In battles, shows the opponent's known moves and what every move would do, "
+                        "beside melonDS. It only knows what you've seen. Keep this launcher open for it.")
+        v.addWidget(panel([self.mode, self.turbo, self.turbo_key, self.panel_row]))
         v.addSpacing(16)
         self.reset_btn = OctButton("RESET RUN", "stop", 19, 46, self.open_reset)
         v.addWidget(self.reset_btn)
@@ -372,6 +365,10 @@ class MainWindow(QMainWindow):
     def _hovered(self, text):
         self._hover_text = text
         self._show_message()
+
+    def _on_panel_problem(self, text):
+        self._panel_problem = text
+        self.refresh_live()
 
     def _end_flash(self):
         self._flash_text = ""
@@ -406,6 +403,11 @@ class MainWindow(QMainWindow):
         self.code_hint.setVisible(not code and not first)
         self.mode.set(cfg["speed_mode"])
         self.turbo.set(cfg["turbo"])
+        self.panel_row.set(cfg["battle_panel"])
+        if cfg["battle_panel"]:
+            self.dock.turn_on()
+        else:
+            self.dock.turn_off()
         self.tips.watch(self.mode, self._mode_text())
         self.reset_btn.setText(f"START RUN {st['run']}" if first else "RESET RUN")
         self.tips.watch(self.reset_btn, "Make your first game from the Bianca save and a freshly randomized ROM."
@@ -461,6 +463,8 @@ class MainWindow(QMainWindow):
                     + ". Open OPTIONS, then SETUP."), True
         if self._tpl_problem:
             return f"The Bianca save can't be used: {self._tpl_problem}. Fix it in OPTIONS.", True
+        if running and self._panel_problem:
+            return self._panel_problem, True
         if running and melon.pending_profile(exe, self.store.config):
             return "melonDS is running. Your new settings apply the next time it starts.", False
         if self.updater.version and not running:
@@ -705,6 +709,10 @@ class MainWindow(QMainWindow):
                    f"RESTORE RUN {entry['run']}"):
             ResetDialog(self, restoring=entry).exec()
             self.refresh_all()
+
+    def closeEvent(self, e):
+        self.dock.turn_off()
+        super().closeEvent(e)
 
     def showEvent(self, e):
         super().showEvent(e)

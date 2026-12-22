@@ -14,6 +14,9 @@ import sys
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent / "bb2soullink"
+sys.path.insert(0, str(PKG.parent))
+from bb2soullink.romdata import narc_files, rom_file  # noqa: E402
+
 TEXT_NARC = "a/0/0/2"
 FIRST_NEW, PROPS = 710, range(650, 710)
 
@@ -22,48 +25,6 @@ def norm(s: str) -> str:
     # \u246e and \u246d are the game font's female and male signs (Nidoran)
     s = s.lower().replace("\u246e", "f").replace("\u246d", "m").replace("\u00e9", "e")
     return "".join(c for c in s if c.isalnum())
-
-
-def rom_file(f, path: str) -> bytes:
-    """One file out of an NDS ROM's file system."""
-    f.seek(0)
-    head = f.read(0x200)
-    fnt_off, fnt_len, fat_off, _ = struct.unpack_from("<4I", head, 0x40)
-    f.seek(fnt_off)
-    fnt = f.read(fnt_len)
-    folder = 0xF000
-    parts = path.split("/")
-    for depth, want in enumerate(parts):
-        sub, file_id = struct.unpack_from("<IH", fnt, (folder & 0xFFF) * 8)
-        while True:
-            t = fnt[sub]
-            if t == 0:
-                raise KeyError(path)
-            name = fnt[sub + 1:sub + 1 + (t & 0x7F)].decode("ascii")
-            sub += 1 + (t & 0x7F)
-            if t & 0x80:
-                child = struct.unpack_from("<H", fnt, sub)[0]
-                sub += 2
-                if name == want and depth < len(parts) - 1:
-                    folder = child
-                    break
-            else:
-                if name == want and depth == len(parts) - 1:
-                    f.seek(fat_off + file_id * 8)
-                    start, end = struct.unpack("<II", f.read(8))
-                    f.seek(start)
-                    return f.read(end - start)
-                file_id += 1
-
-
-def narc_files(data: bytes) -> list[bytes]:
-    assert data[:4] == b"NARC"
-    btaf = struct.unpack_from("<H", data, 0x0C)[0]
-    count = struct.unpack_from("<H", data, btaf + 8)[0]
-    btnf = btaf + struct.unpack_from("<I", data, btaf + 4)[0]
-    gmif = btnf + struct.unpack_from("<I", data, btnf + 4)[0] + 8
-    spans = (struct.unpack_from("<II", data, btaf + 12 + i * 8) for i in range(count))
-    return [data[gmif + a:gmif + b] for a, b in spans]
 
 
 def read_text(data: bytes) -> list[str]:

@@ -6,6 +6,7 @@ party panels, the notched command buttons and Options-menu rows."""
 from __future__ import annotations
 
 import ctypes
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -100,9 +101,30 @@ GLYPHS = {
     "check": ["......#", ".....##", "#...##.", "##.##..", ".###...", "..#...."],
     "cross": ["#....#", "##..##", ".####.", ".####.", "##..##", "#....#"],
     "dash": ["#####"],
+    "star": ["...#...", "..###..", "#######", ".#####.", ".##.##.", "##...##"],
+    "up": ["...#...", "..###..", ".#####.", "#######"],
     "H": ["#.#", "#.#", "###", "#.#", "#.#"],
     "P": ["##.", "#.#", "##.", "#..", "#.."],
 }
+
+# The font's 5 is easily taken for an 8 or an S, so numbers that matter use these.
+DIGITS = {
+    "0": [".##.", "#..#", "#..#", "#..#", "#..#", "#..#", ".##."],
+    "1": [".#.", "##.", ".#.", ".#.", ".#.", ".#.", "###"],
+    "2": [".##.", "#..#", "...#", "..#.", ".#..", "#...", "####"],
+    "3": [".##.", "#..#", "...#", ".##.", "...#", "#..#", ".##."],
+    "4": ["..##", ".#.#", "#..#", "#..#", "####", "...#", "...#"],
+    "5": ["####", "#...", "###.", "...#", "...#", "#..#", ".##."],
+    "6": [".##.", "#...", "#...", "###.", "#..#", "#..#", ".##."],
+    "7": ["####", "...#", "...#", "..#.", "..#.", ".#..", ".#.."],
+    "8": [".##.", "#..#", "#..#", ".##.", "#..#", "#..#", ".##."],
+    "9": [".##.", "#..#", "#..#", ".###", "...#", "...#", ".##."],
+    "%": ["##..#", "##..#", "...#.", "..#..", ".#...", "#..##", "#..##"],
+    "–": ["...", "...", "...", "###", "...", "...", "..."],
+    "+": ["...", "...", ".#.", "###", ".#.", "...", "..."],
+    "/": ["...#", "...#", "..#.", "..#.", ".#..", ".#..", "#..."],
+}
+GLYPHS.update(DIGITS)
 
 
 def _unit(p: QPainter, scale: float) -> float:
@@ -137,6 +159,46 @@ def shadow_text(p: QPainter, rect, flags: int, text: str, color, shadow=SHADOW, 
         p.drawText(rect.translated(off, off), flags, text)
     p.setPen(QColor(color))
     p.drawText(rect, flags, text)
+
+
+def num_text(p: QPainter, rect, flags: int, text: str, color, shadow=SHADOW, scale: float = 1.5) -> float:
+    """shadow_text for a line with numbers in it, using DIGITS. Returns how wide it came out."""
+    u, fm = _unit(p, scale), p.fontMetrics()
+    runs = re.findall(r"[0-9%–+/]|[^0-9%–+/]+", text)
+    widths = [(len(DIGITS[r][0]) + 1) * u if r in DIGITS else fm.horizontalAdvance(r) for r in runs]
+    total = sum(widths) - (u if runs and runs[-1] in DIGITS else 0)
+    x = float(rect.x())
+    if flags & Qt.AlignmentFlag.AlignRight.value:
+        x += rect.width() - total
+    elif flags & Qt.AlignmentFlag.AlignHCenter.value:
+        x += (rect.width() - total) / 2
+    base = rect.y() + (rect.height() - fm.height()) / 2 + fm.ascent()
+    dpr = p.device().devicePixelRatioF()
+    top = round((base - 7 * u) * dpr) / dpr
+    for r, w in zip(runs, widths):
+        if r in DIGITS:
+            draw_glyph(p, r, round(x * dpr) / dpr, top, scale, color, shadow)
+        else:
+            shadow_text(p, QRect(round(x), rect.y(), int(w) + 4, rect.height()), ALIGN_LEFT, r, color, shadow)
+        x += w
+    return total
+
+
+def draw_hp_bar(p: QPainter, x: int, y: int, right: int, frac: float) -> None:
+    """The yellow HP tag and the bar beside it, ending at `right`."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.fillRect(QRect(x, y - 1, 19, 9), QColor("#1b2840"))
+    draw_glyph(p, "H", x + 3, y, 1.25, "#f8e048")
+    draw_glyph(p, "P", x + 9.5, y, 1.25, "#f8e048")
+    bar = QRect(x + 23, y, max(10, right - x - 23), 7)
+    p.fillRect(bar, QColor(SHADOW))
+    inner = bar.adjusted(1, 1, -1, -1)
+    p.fillRect(inner, QColor(HP_TRACK))
+    if frac > 0:
+        col = HP_GREEN if frac > 0.5 else HP_YELLOW if frac > 0.2 else HP_RED
+        p.fillRect(QRect(inner.x(), inner.y(), max(1, round(inner.width() * frac)), inner.height()), QColor(col))
+    p.restore()
 
 
 def paint_backdrop(w: QWidget, p: QPainter) -> None:

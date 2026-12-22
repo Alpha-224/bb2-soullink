@@ -55,6 +55,7 @@ $toml = Get-Content "$data\melonDS\melonDS.toml" -Raw
 Check ($toml -match "(?m)^A = 88" -and $toml -match "(?m)^HK_FastForward = 32") "melonDS keeps the default keys"
 Check ($toml.Length -gt 1500) "melonDS filled in the rest of its settings"
 View $exe "settings"
+View $exe "panel"
 
 # ----- uninstalling keeps the runs -----
 Start-Process "$app\Update.exe" -ArgumentList "uninstall", "--silent" -Wait

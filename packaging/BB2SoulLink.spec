@@ -7,7 +7,7 @@ ROOT = Path(SPECPATH).parent
 PKG = ROOT / "bb2soullink"
 VERSION = re.search(r'__version__ = "(.+?)"', (PKG / "__init__.py").read_text(encoding="utf-8")).group(1)
 
-datas = [(str(PKG / n), "bb2soullink") for n in ("app.ico", "icon.png", "natdex.json", "species.json")]
+datas = [(str(PKG / n), "bb2soullink") for n in ("app.ico", "icon.png", "natdex.json", "species.json", "names.json")]
 datas += [(str(f), "bb2soullink/fonts") for f in (PKG / "fonts").iterdir()]
 datas += [(str(ROOT / "LICENSE"), ".")]
 # Qt pieces this app never uses: the software OpenGL fallback, translations, other image formats

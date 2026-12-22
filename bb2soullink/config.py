@@ -52,6 +52,7 @@ DEFAULT_CONFIG = {
     "turbo": "10",               # fast-forward cap: "4" "6" "8" "10" or "max"
     "tab_toggle": True,          # bind Tab as a turbo on/off toggle (if Tab is free)
     "hd_scale": 4,               # OpenGL internal resolution in HD mode
+    "battle_panel": True,        # show the battle panel beside melonDS during battles
     "launch_after_reset": True,
     "options": None,             # randomizer options for new seeds; None = randomizer defaults
 }

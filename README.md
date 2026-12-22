@@ -10,8 +10,22 @@ Resetting a Soul Link run normally means deleting your save, copying in a fresh 
 - **Past runs.** Nothing is ever deleted. Each reset archives the old save, plus the ROM if its share code isn't known, so any run can be restored.
 - **Share codes.** Copy yours for your partner. A partner's code is checked against your base ROM before anything is built.
 - **Current run at a glance:** your party with sprites, play time and badges.
+- **Battle panel.** During a battle, a panel beside melonDS shows what you know about the opponent's Pokémon and what every move would do, both ways. See [below](#the-battle-panel).
 - **Speed and HD graphics profiles** with a turbo limit of 4×, 6×, 8×, 10× or Max. These are written to melonDS's settings while it's closed. Speed mode uses the software renderer and JIT, which measured about 1.5× faster than OpenGL in fast-forward.
 - **Friendship walker** (under OPTIONS). Walks your character up and down in melonDS while it's in the background, holding fast-forward. Your other windows never receive the keys.
+
+## The battle panel
+
+It appears beside melonDS when a battle starts, follows its window, and goes away afterwards. Keep the launcher open while you play. You can turn it off with BATTLE PANEL in the launcher.
+
+**It only knows what you've seen.** The opponent's moves are listed once used, and its ability and item once the game shows them. Unused moves, hidden items, exact stats and the rest of its team never reach the panel.
+
+- **Could also have:** the level-up moves it may know at its level, read from your own randomized ROM. A star marks the four newest, which are the ones trainers' Pokémon nearly always have.
+- **Damage:** the lowest and highest percentage of full HP, and how many hits a KO takes. Your side uses your real stats. The opponent is assumed to have perfect IVs, no EVs and a neutral nature.
+- **Stats so far:** each hit rules out stats that couldn't have done that damage, so the panel can tell you when a stat is above or below that assumption, and uses it from then on. A weaker hit than expected can also mean more HP, which looks the same on an HP bar, so its Defense ranges allow for that. Who moves first does the same for Speed.
+- **Double battles:** click one of the opponent's HP boxes to choose which one the panel is about. The arrows beside your Pokémon's name step through your party.
+
+The damage formula was checked against hits measured in Boundless Black 2 v1.0.8 itself (see `tests/measured.json`). It doesn't know about things that depend on the past, such as Supreme Overlord or Stakeout, and it was made for single and double battles.
 
 ## Download
 
@@ -44,6 +58,8 @@ python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\pythonw "BB2 Soul Link.pyw"
 ```
+
+The tests run with `.venv\Scripts\python -m unittest discover -s tests -t .`
 
 To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_shortcut.py`.
 
