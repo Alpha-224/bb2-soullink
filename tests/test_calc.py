@@ -293,12 +293,11 @@ class Lines(unittest.TestCase):
         b.use(True, "Tackle", random.Random(1))
         self.assertEqual([x.name for x in self.build(b).could_have if x.likely], ["Rock Slide", "Earthquake", "Growl"])
 
-    def test_an_unseen_ability_is_only_a_list_of_possibilities(self):
+    def test_its_ability_shows_once_the_game_has_shown_it(self):
         b = Battle()
-        m = self.build(b)
-        self.assertEqual((m.ability, m.could_be), ("", ("Sturdy", "Sand Force")))
+        self.assertEqual(self.build(b).ability, "")
         b.look(b.g.popup("Sturdy", 12))
-        self.assertEqual((self.build(b).ability, self.build(b).could_be), ("Sturdy", ()))
+        self.assertEqual(self.build(b).ability, "Sturdy")
 
     def test_the_estimate_is_used_in_the_damage(self):
         rnd, b = random.Random(1), Battle(ATK=104)

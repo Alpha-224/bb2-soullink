@@ -11,7 +11,6 @@ from .estimate import ABOVE, BASELINE, BELOW, UNCLEAR, Estimate, Estimator, bar_
 from .romdata import RomData
 
 STAT_NAMES = ("ATTACK", "DEFENSE", "SP. ATK", "SP. DEF", "SPEED")
-STAGE_NAMES = ("ATK", "DEF", "SP.A", "SP.D", "SPE", "ACC", "EVA")
 
 
 @dataclass(frozen=True)
@@ -39,9 +38,7 @@ class StatLine:
 class Matchup:
     foe: scout.FoeMon
     mine: battle.Mon
-    foe_name: str
     ability: str               # "" = not known
-    could_be: tuple            # abilities it might have, while that isn't known
     item: str                  # "" = not known
     item_held: bool
     used: tuple                # Lines for the moves it has used
@@ -99,9 +96,9 @@ def build(view: scout.View, est: Estimator, rom: RomData, foe: scout.FoeMon, min
     effect = {i: est.effect(foe, i) for i in range(5)}
     low = theirs(foe, rom, {i: s.low for i, s in effect.items()})
     high = theirs(foe, rom, {i: s.high for i, s in effect.items()})
-    me = yours(mine, rom)
     if mine.slot not in view.you.out:
-        me = replace(me, stages=(0,) * 7)
+        mine = replace(mine, stages=(0,) * 7)
+    me = yours(mine, rom)
     foe_hp = bar_hp(foe.bar, low.max_hp)
 
     def from_foe(i, likely=False):
@@ -120,9 +117,7 @@ def build(view: scout.View, est: Estimator, rom: RomData, foe: scout.FoeMon, min
     could = [from_foe(i, True) for i in likely if i not in seen]
     could += sorted((from_foe(i) for i in others if i not in seen), key=lambda x: -x.share)
     return Matchup(
-        foe=foe, mine=mine, foe_name=name_of("species", foe.species),
-        ability=name_of("abilities", foe.ability_now),
-        could_be=() if foe.ability_now else tuple(name_of("abilities", a) for a in rom.species(foe.species, foe.form).abilities),
+        foe=foe, mine=mine, ability=name_of("abilities", foe.ability_now),
         item=name_of("items", foe.item.id) if foe.item else "", item_held=bool(foe.item and foe.item.held),
         used=tuple(from_foe(i) for i in seen), could_have=tuple(could), yours=tuple(from_you(x) for x in mine.moves),
         stats=tuple(_stat_line(i, s) for i, s in stats.items()), hint=_hint(stats, effect, foe),

@@ -10,20 +10,22 @@ Resetting a Soul Link run normally means deleting your save, copying in a fresh 
 - **Past runs.** Nothing is ever deleted. Each reset archives the old save, plus the ROM if its share code isn't known, so any run can be restored.
 - **Share codes.** Copy yours for your partner. A partner's code is checked against your base ROM before anything is built.
 - **Current run at a glance:** your party with sprites, play time and badges.
-- **Battle panel.** During a battle, a panel beside melonDS shows what you know about the opponent's Pokémon and what every move would do, both ways. See [below](#the-battle-panel).
+- **Battle panel.** During a battle, melonDS's black areas show what the opponent's moves could do to you, what yours would do to it, and both sides' stat boosts. See [below](#the-battle-panel).
 - **Speed and HD graphics profiles** with a turbo limit of 4×, 6×, 8×, 10× or Max. These are written to melonDS's settings while it's closed. Speed mode uses the software renderer and JIT, which measured about 1.5× faster than OpenGL in fast-forward.
 - **Friendship walker** (under OPTIONS). Walks your character up and down in melonDS while it's in the background, holding fast-forward. Your other windows never receive the keys.
 
 ## The battle panel
 
-It appears beside melonDS when a battle starts, follows its window, and goes away afterwards. Keep the launcher open while you play. You can turn it off with BATTLE PANEL in the launcher.
+It appears when a battle starts and goes away afterwards, in the black areas around the DS screens. It fits itself to melonDS's screen layout and follows along when you change it, such as with the key that swaps the big screen. In Hybrid it covers the small copy of the screen that's already shown big. If there isn't enough black space, it goes beside the window instead.
+
+Keep the launcher open while you play. You can turn the panel off with BATTLE PANEL in the launcher.
 
 **It only knows what you've seen.** The opponent's moves are listed once used, and its ability and item once the game shows them. Unused moves, hidden items, exact stats and the rest of its team never reach the panel.
 
-- **Could also have:** the level-up moves it may know at its level, read from your own randomized ROM. A star marks the four newest, which are the ones trainers' Pokémon nearly always have.
+- **Its moves:** the ones it has used are filled in with their type's color. Below them are the level-up moves it could know at its level, read from your own randomized ROM. A star marks the four newest, which are the ones trainers' Pokémon nearly always have.
 - **Damage:** the lowest and highest percentage of full HP, and how many hits a KO takes. Your side uses your real stats. The opponent is assumed to have perfect IVs, no EVs and a neutral nature.
-- **Stats so far:** each hit rules out stats that couldn't have done that damage, so the panel can tell you when a stat is above or below that assumption, and uses it from then on. A weaker hit than expected can also mean more HP, which looks the same on an HP bar, so its Defense ranges allow for that. Who moves first does the same for Speed.
-- **Double battles:** click one of the opponent's HP boxes to choose which one the panel is about. The arrows beside your Pokémon's name step through your party.
+- **Stat boosts:** both sides' stages. A small arrow beside one of the opponent's means that stat is above or below the assumption. The panel works that out from the damage you see and from who moves first, and uses it from then on. Point at it for the details. A weaker hit than expected can also mean more HP, which looks the same on an HP bar, so its Defense ranges allow for that.
+- **Choosing Pokémon:** in a double battle, click a name to switch to it. Clicking your own lit name goes to the next Pokémon in your party.
 
 The damage formula was checked against hits measured in Boundless Black 2 v1.0.8 itself (see `tests/measured.json`). It doesn't know about things that depend on the past, such as Supreme Overlord or Stakeout, and it was made for single and double battles.
 
@@ -66,7 +68,7 @@ To make a shortcut with the app's icon, run `.venv\Scripts\python tools\install_
 ## Making a release
 
 1. Raise `__version__` in `bb2soullink/__init__.py` and describe the changes in `packaging/notes/<version>.md`.
-2. Commit, then push a tag with the same number, such as `v1.1.0`.
+2. Commit, then push a tag with the same number, such as `v1.2.0`.
 3. GitHub builds it, tries the installer and the portable zip on a clean Windows machine, and makes a draft release. Publishing the draft is what sends the update to everyone.
 
 To build it on your own PC, see `packaging/build.py`.

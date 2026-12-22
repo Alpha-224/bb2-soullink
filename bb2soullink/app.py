@@ -347,8 +347,8 @@ class MainWindow(QMainWindow):
         self.panel_row.changed.connect(lambda k: self.set_cfg("battle_panel", k))
         self.tips.watch(self.turbo, "The fastest melonDS may run while turbo is on.")
         self.tips.watch(self.turbo_key, "Set in melonDS under Config, Input and hotkeys.")
-        self.tips.watch(self.panel_row, "In battles, shows the opponent's known moves and what every move would do, "
-                        "beside melonDS. It only knows what you've seen. Keep this launcher open for it.")
+        self.tips.watch(self.panel_row, "In battles, shows what every move would do and both sides' boosts, in melonDS's "
+                        "black areas. It only knows what you've seen. Keep this launcher open for it.")
         v.addWidget(panel([self.mode, self.turbo, self.turbo_key, self.panel_row]))
         v.addSpacing(16)
         self.reset_btn = OctButton("RESET RUN", "stop", 19, 46, self.open_reset)

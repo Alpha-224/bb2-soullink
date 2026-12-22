@@ -752,10 +752,8 @@ def dev_screenshot(win, path, view):
         wait.timeout.connect(lambda: d.jobs or (wait.stop(), d.store.save(), QTimer.singleShot(300, lambda: snap(d))))
         wait.start()
     elif view == "panel":
-        from .panel import example
-        p = example()
-        p.resize(p.width(), 800)
-        show(p)
+        from .panel import Preview
+        show(Preview())
     elif view == "settings":
         show(SettingsDialog(win))
     elif view == "options":

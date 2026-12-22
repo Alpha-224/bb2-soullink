@@ -40,58 +40,70 @@ class RamError(Exception):
     """melonDS closed, or the game isn't loaded in it."""
 
 
-class GameRam:
-    """The DS memory inside one melonDS process. Takes about a second to find."""
+class ProcessMemory:
+    """Another program's memory, opened for looking only."""
 
     def __init__(self, pid: int):
         self.pid = pid
         self._handle = _k32.OpenProcess(_QUERY | _READ, False, pid)
         if not self._handle:
             raise RamError(f"Windows wouldn't open melonDS (error {ctypes.get_last_error()}).")
-        try:
-            self._base = self._find()
-        except BaseException:
-            self.close()
-            raise
 
     def close(self) -> None:
         if self._handle:
             _k32.CloseHandle(self._handle)
             self._handle = None
 
-    def _raw(self, addr: int, n: int) -> bytes:
+    def raw(self, addr: int, n: int) -> bytes:
+        """n bytes at one of the program's own addresses, or fewer if they aren't there."""
         buf, got = ctypes.create_string_buffer(n), ctypes.c_size_t()
         if not self._handle or not _k32.ReadProcessMemory(self._handle, addr, buf, n, ctypes.byref(got)):
             return b""
         return buf.raw[:got.value]
 
-    def _find(self) -> int:
+    def regions(self):
+        """(start, size, start of the whole allocation) of each block it can write to."""
         addr, region = 0, _Region()
         while _k32.VirtualQueryEx(self._handle, addr, ctypes.byref(region), ctypes.sizeof(region)):
-            if (region.state == _COMMIT and region.protect & _WRITABLE and not region.protect & _GUARD
-                    and region.size >= DS_SIZE):
-                for off in range(0, region.size, CHUNK):
-                    # overlap the chunks so a header across the edge isn't missed
-                    data = self._raw(region.base + off, min(CHUNK + len(HEADER), region.size - off))
-                    hit = data.find(HEADER)
-                    while hit >= 0:
-                        base = region.base + off + hit - HEADER_AT
-                        # the loaded ROM file has a header too: only the DS's memory has this byte
-                        if base >= region.alloc_base and self._raw(base + 0x27, 1) == b"\x02":
-                            return base
-                        hit = data.find(HEADER, hit + 1)
+            if region.state == _COMMIT and region.protect & _WRITABLE and not region.protect & _GUARD:
+                yield region.base, region.size, region.alloc_base
             addr = region.base + region.size
+
+
+class GameRam(ProcessMemory):
+    """The DS memory inside one melonDS process. Takes about a second to find."""
+
+    def __init__(self, pid: int):
+        super().__init__(pid)
+        try:
+            self._base = self._find()
+        except BaseException:
+            self.close()
+            raise
+
+    def _find(self) -> int:
+        for start, size, alloc in self.regions():
+            for off in range(0, size if size >= DS_SIZE else 0, CHUNK):
+                # overlap the chunks so a header across the edge isn't missed
+                data = self.raw(start + off, min(CHUNK + len(HEADER), size - off))
+                hit = data.find(HEADER)
+                while hit >= 0:
+                    base = start + off + hit - HEADER_AT
+                    # the loaded ROM file has a header too: only the DS's memory has this byte
+                    if base >= alloc and self.raw(base + 0x27, 1) == b"\x02":
+                        return base
+                    hit = data.find(HEADER, hit + 1)
         raise RamError("Boundless Black 2 isn't loaded in melonDS.")
 
     def ok(self) -> bool:
         """False once melonDS has closed, or has loaded another game."""
-        return self._raw(self._base + HEADER_AT, len(HEADER)) == HEADER
+        return self.raw(self._base + HEADER_AT, len(HEADER)) == HEADER
 
     def read(self, addr: int, n: int) -> bytes:
         """n bytes at a DS address."""
         if not DS_BASE <= addr <= DS_BASE + DS_SIZE - n:
             raise ValueError(f"{addr:#x} isn't in the DS's memory")
-        data = self._raw(self._base + addr - DS_BASE, n)
+        data = self.raw(self._base + addr - DS_BASE, n)
         if len(data) != n:
             raise RamError("melonDS has closed.")
         return data
