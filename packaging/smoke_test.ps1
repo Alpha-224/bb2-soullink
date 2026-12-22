@@ -43,13 +43,14 @@ Check (Test-Path $melon) "setup gets melonDS"
 
 # melonDS has to accept the short settings file the launcher makes for it
 $p = Start-Process $melon -PassThru
-Start-Sleep 8
-Check (-not $p.HasExited) "melonDS starts"
-$p.Refresh()
-"      its window: '$($p.MainWindowTitle)'"
+$null = $p.Handle                           # so its exit code can be read later
+for ($i = 0; $i -lt 60 -and -not $p.HasExited -and -not $p.MainWindowTitle; $i++) { Start-Sleep 1; $p.Refresh() }
+Start-Sleep 3
+Check (-not $p.HasExited -and $p.MainWindowTitle -like "melonDS*") "melonDS starts"
 Screen "melonDS"
 taskkill /PID $p.Id                         # the way the launcher closes it
 if (-not $p.WaitForExit(15000)) { Screen "melonDS-stuck"; $p.Kill(); throw "melonDS didn't close" }
+Check ($p.ExitCode -eq 0) "melonDS closes without crashing"
 $toml = Get-Content "$data\melonDS\melonDS.toml" -Raw
 Check ($toml -match "(?m)^A = 88" -and $toml -match "(?m)^HK_FastForward = 32") "melonDS keeps the default keys"
 Check ($toml.Length -gt 1500) "melonDS filled in the rest of its settings"

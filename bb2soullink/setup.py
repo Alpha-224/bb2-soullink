@@ -218,6 +218,8 @@ class SetupDialog(Dialog):
     def pick(self, k: str, filt: str) -> None:
         p = self._ask(filt)
         if p:
+            if k == "melonds_exe":
+                melon.set_default_keys(p)       # only if this melonDS has never been opened
             self._set(k, Path(p))
             self.refresh()
 

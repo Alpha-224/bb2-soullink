@@ -72,7 +72,10 @@ def toml_read(path) -> dict:
 
 def toml_set(path, values: dict) -> None:
     """Set {(section, key): value}. Existing lines are replaced in place; missing
-    keys are added to the end of their section (created if absent)."""
+    keys are added to the end of their section (created if absent).
+
+    A new section gets a header for its parents too: melonDS 1.1 crashes while saving,
+    leaving an empty file, if [Instance0.Keyboard] is there without [Instance0]."""
     path = Path(path)
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     pending = dict(values)
@@ -100,9 +103,14 @@ def toml_set(path, values: dict) -> None:
                 line = f"{k} = {_fmt(pending.pop((section, k)))}"
         out.append(line)
     flush(section)
-    for sec in dict.fromkeys(s for s, _ in pending):
-        out += ["", f"[{sec}]"]
-        flush(sec)
+    have = {s.strip()[1:-1].strip() for s in out if s.strip().startswith("[") and s.strip().endswith("]")}
+    for sec in sorted({s for s, _ in pending}):      # sorted: parents come before their children
+        parts = sec.split(".")
+        for name in (".".join(parts[:i]) for i in range(1, len(parts) + 1)):
+            if name not in have:
+                have.add(name)
+                out += ["", f"[{name}]"]
+                flush(name)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
     os.replace(tmp, path)
